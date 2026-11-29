@@ -109,9 +109,17 @@ public class URLWhiteList {
         logger.info("host:  " + host);
 
         // endsWith .
+        // Fail closed: the target must also pass the project-wide safe/block domain check
+        String safeUrl = SecurityUtil.checkURL(url);
+        if (safeUrl == null) {
+            res.setStatus(HttpServletResponse.SC_FORBIDDEN);
+            return;
+        }
+
         for (String domain : domainwhitelist) {
             if (host.endsWith("." + domain)) {
-                res.sendRedirect(url);
+                res.sendRedirect(safeUrl);
+                return;
             }
         }
 
