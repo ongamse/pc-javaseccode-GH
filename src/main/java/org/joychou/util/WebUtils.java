@@ -28,7 +28,33 @@ public class WebUtils {
 
 
     public static String json2Jsonp(String callback, String jsonStr) {
-        return HtmlUtils.htmlEscape(callback) + "(" + jsonStr + ")";
+        return HtmlUtils.htmlEscape(callback) + "(" + escapeJsonForScript(jsonStr) + ")";
+    }
+
+    /**
+     * Escape characters that can break out of a script/HTML context using JSON string
+     * unicode escapes. The result is still equivalent JSON for any parser.
+     */
+    public static String escapeJsonForScript(String jsonStr) {
+        if (jsonStr == null) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder(jsonStr.length());
+        for (int i = 0; i < jsonStr.length(); i++) {
+            char c = jsonStr.charAt(i);
+            switch (c) {
+                case '<':
+                case '>':
+                case '&':
+                case (char) 0x2028:
+                case (char) 0x2029:
+                    sb.append(String.format("\\u%04x", (int) c));
+                    break;
+                default:
+                    sb.append(c);
+            }
+        }
+        return sb.toString();
     }
 
 
