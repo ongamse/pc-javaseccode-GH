@@ -1,12 +1,14 @@
 package org.joychou.controller;
 
 import org.apache.commons.lang.StringUtils;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.util.HtmlUtils;
 
 import javax.servlet.http.HttpServletRequest;
+import java.util.regex.Pattern;
 
 /**
  * Java get real ip. More details: https://joychou.org/web/how-to-get-real-ip.html
@@ -16,6 +18,13 @@ import javax.servlet.http.HttpServletRequest;
 @RestController
 @RequestMapping("/ip")
 public class IPForge {
+
+    // Only characters that can appear in an IPv4/IPv6 literal.
+    private static final Pattern IP_LITERAL = Pattern.compile("^[0-9a-fA-F:.]{2,45}$");
+
+    // Comma separated peer addresses of reverse proxies allowed to set X-Real-IP. Empty by default.
+    @Value("${joychou.security.trusted.proxies:}")
+    private String trustedProxies;
 
     // no any proxy
     @RequestMapping("/noproxy")
@@ -31,17 +40,34 @@ public class IPForge {
      */
     @RequestMapping("/proxy")
     @ResponseBody
-    public static String proxy(HttpServletRequest request) {
-        String ip = request.getHeader("X-Real-IP");
-        if (StringUtils.isNotBlank(ip)) {
-            return HtmlUtils.htmlEscape(ip);
-        } else {
-            String remoteAddr = request.getRemoteAddr();
-            if (StringUtils.isNotBlank(remoteAddr)) {
-                return HtmlUtils.htmlEscape(remoteAddr);
+    public String proxy(HttpServletRequest request) {
+        String remoteAddr = request.getRemoteAddr();
+
+        // The forwarding header is client controllable, so it is only honored when
+        // the immediate peer is a configured trusted proxy.
+        if (isTrustedProxy(remoteAddr)) {
+            String ip = request.getHeader("X-Real-IP");
+            if (StringUtils.isNotBlank(ip) && IP_LITERAL.matcher(ip.trim()).matches()) {
+                return HtmlUtils.htmlEscape(ip.trim());
             }
         }
+
+        if (StringUtils.isNotBlank(remoteAddr)) {
+            return HtmlUtils.htmlEscape(remoteAddr);
+        }
         return "";
+    }
+
+    private boolean isTrustedProxy(String remoteAddr) {
+        if (StringUtils.isBlank(remoteAddr) || StringUtils.isBlank(trustedProxies)) {
+            return false;
+        }
+        for (String proxy : trustedProxies.split(",")) {
+            if (remoteAddr.equals(proxy.trim())) {
+                return true;
+            }
+        }
+        return false;
     }
 
 
