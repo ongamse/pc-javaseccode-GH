@@ -4,7 +4,11 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import org.joychou.util.SafeBase64;
+
+import java.nio.charset.StandardCharsets;
 import java.sql.DriverManager;
+import java.util.Locale;
 
 /**
  * Jdbc Attack @2023.04
@@ -17,10 +21,37 @@ public class Jdbc {
     /**
      * <a href="https://github.com/JoyChou93/java-sec-code/wiki/CVE-2022-21724">CVE-2022-21724</a>
      */
+    private static final int MAX_JDBC_URL_BASE64_LENGTH = 2048;
+
+    // Driver properties that load arbitrary classes / JNDI resources from the URL.
+    private static final String[] FORBIDDEN_URL_PARAMS = {
+            "socketfactory", "sslfactory", "sslhostnameverifier", "sslpasswordcallback",
+            "authenticationpluginclassname", "loggerfile", "clientreroteserverlistjndiname",
+            "clientrerouteserverlistjndiname"
+    };
+
+    /**
+     * Decode a bounded Base64 JDBC URL and make sure it targets the expected driver and
+     * does not carry class-loading / JNDI driver properties.
+     */
+    private static String decodeJdbcUrl(String jdbcUrlBase64, String requiredPrefix) {
+        String jdbcUrl = new String(SafeBase64.decode(jdbcUrlBase64, MAX_JDBC_URL_BASE64_LENGTH),
+                StandardCharsets.UTF_8);
+        String lower = jdbcUrl.toLowerCase(Locale.ROOT);
+        if (!lower.startsWith(requiredPrefix)) {
+            throw new IllegalArgumentException("Unexpected JDBC URL scheme");
+        }
+        for (String param : FORBIDDEN_URL_PARAMS) {
+            if (lower.contains(param)) {
+                throw new IllegalArgumentException("Forbidden JDBC URL parameter");
+            }
+        }
+        return jdbcUrl;
+    }
+
     @RequestMapping("/postgresql")
     public void postgresql(String jdbcUrlBase64) throws Exception{
-        byte[] b = java.util.Base64.getDecoder().decode(jdbcUrlBase64);
-        String jdbcUrl = new String(b);
+        String jdbcUrl = decodeJdbcUrl(jdbcUrlBase64, "jdbc:postgresql:");
         log.info(jdbcUrl);
         DriverManager.getConnection(jdbcUrl);
     }
@@ -28,8 +59,7 @@ public class Jdbc {
     @RequestMapping("/db2")
     public void db2(String jdbcUrlBase64) throws Exception{
         Class.forName("com.ibm.db2.jcc.DB2Driver");
-        byte[] b = java.util.Base64.getDecoder().decode(jdbcUrlBase64);
-        String jdbcUrl = new String(b);
+        String jdbcUrl = decodeJdbcUrl(jdbcUrlBase64, "jdbc:db2:");
         log.info(jdbcUrl);
         DriverManager.getConnection(jdbcUrl);
     }
