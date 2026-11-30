@@ -39,6 +39,21 @@ public class WebUtils {
         return HtmlUtils.htmlEscape(input);
     }
 
+    // CR, LF and other control characters (tab excluded) that must never reach an HTTP header.
+    private static final Pattern HEADER_UNSAFE_CHARS = Pattern.compile("[\\p{Cntrl}&&[^\\t]]");
+
+    /**
+     * Neutralise header injection (CRLF / response splitting): remove CR, LF and other
+     * control characters from untrusted text before it is used as an HTTP header value.
+     * Null stays null.
+     */
+    public static String sanitizeHeaderValue(String value) {
+        if (value == null) {
+            return null;
+        }
+        return HEADER_UNSAFE_CHARS.matcher(value).replaceAll("");
+    }
+
     /**
      * @return true if callback is a plain JavaScript identifier / dotted path.
      */
