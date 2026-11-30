@@ -15,6 +15,10 @@ public class Server implements Hello {
     public static void main(String args[]) {
 
         try {
+            // Restrict what the registry may deserialize (must be set before the registry is created).
+            System.setProperty("sun.rmi.registry.registryFilter",
+                    "java.lang.String;java.lang.reflect.Proxy;java.rmi.server.*;java.rmi.registry.*;"
+                            + "sun.rmi.server.*;sun.rmi.transport.*;org.joychou.RMI.Hello;!*");
             Server obj = new Server();
             Hello stub = (Hello) UnicastRemoteObject.exportObject(obj, 0);
             LocateRegistry.createRegistry(1099);
