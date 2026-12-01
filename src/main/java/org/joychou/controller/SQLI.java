@@ -7,9 +7,12 @@ import org.joychou.security.SecurityUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
+import javax.servlet.http.HttpServletRequest;
+import java.security.Principal;
 import java.sql.*;
 import java.util.List;
 
@@ -41,6 +44,27 @@ public class SQLI {
 
     @Resource
     private UserMapper userMapper;
+
+    /**
+     * Whether the current login user may read the record of targetUsername:
+     * only the owner or an ADMIN role user.
+     */
+    private static boolean canAccess(HttpServletRequest request, String targetUsername) {
+        Principal principal = request.getUserPrincipal();
+        if (principal == null || targetUsername == null) {
+            return false;
+        }
+        return principal.getName().equals(targetUsername) || request.isUserInRole("ADMIN");
+    }
+
+    /**
+     * Object level authorization. Fail closed with 403 (handled by Spring Security).
+     */
+    private static void checkAccess(HttpServletRequest request, String targetUsername) {
+        if (!canAccess(request, targetUsername)) {
+            throw new AccessDeniedException("Access denied to the requested user.");
+        }
+    }
 
 
     /**
@@ -93,7 +117,9 @@ public class SQLI {
      * <a href="http://localhost:8080/sqli/jdbc/sec?username=joychou">http://localhost:8080/sqli/jdbc/sec?username=joychou</a>
      */
     @RequestMapping("/jdbc/sec")
-    public String jdbc_sqli_sec(@RequestParam("username") String username) {
+    public String jdbc_sqli_sec(HttpServletRequest request, @RequestParam("username") String username) {
+
+        checkAccess(request, username);
 
         StringBuilder result = new StringBuilder();
         try {
@@ -181,7 +207,8 @@ public class SQLI {
      * <p>select * from users where username = 'joychou' or '1'='1' </p>
      */
     @GetMapping("/mybatis/vuln01")
-    public List<User> mybatisVuln01(@RequestParam("username") String username) {
+    public List<User> mybatisVuln01(HttpServletRequest request, @RequestParam("username") String username) {
+        checkAccess(request, username);
         return userMapper.findByUserNameVuln01(username);
     }
 
@@ -191,8 +218,11 @@ public class SQLI {
      * <p>select * from users where username like '%joychou' or '1'='1%' </p>
      */
     @GetMapping("/mybatis/vuln02")
-    public List<User> mybatisVuln02(@RequestParam("username") String username) {
-        return userMapper.findByUserNameVuln02(username);
+    public List<User> mybatisVuln02(HttpServletRequest request, @RequestParam("username") String username) {
+        List<User> users = userMapper.findByUserNameVuln02(username);
+        // LIKE may match several users: only return records the current user may access.
+        users.removeIf(u -> !canAccess(request, u.getUsername()));
+        return users;
     }
 
     /**
@@ -211,7 +241,8 @@ public class SQLI {
      * <a href="http://localhost:8080/sqli/mybatis/sec01?username=joychou">http://localhost:8080/sqli/mybatis/sec01?username=joychou</a>
      */
     @GetMapping("/mybatis/sec01")
-    public User mybatisSec01(@RequestParam("username") String username) {
+    public User mybatisSec01(HttpServletRequest request, @RequestParam("username") String username) {
+        checkAccess(request, username);
         return userMapper.findByUserName(username);
     }
 
@@ -220,8 +251,12 @@ public class SQLI {
      * <a href="http://localhost:8080/sqli/mybatis/sec02?id=1">http://localhost:8080/sqli/mybatis/sec02?id=1</a>
      */
     @GetMapping("/mybatis/sec02")
-    public User mybatisSec02(@RequestParam("id") Integer id) {
-        return userMapper.findById(id);
+    public User mybatisSec02(HttpServletRequest request, @RequestParam("id") Integer id) {
+        User user = userMapper.findById(id);
+        if (user != null) {
+            checkAccess(request, user.getUsername());
+        }
+        return user;
     }
 
 
