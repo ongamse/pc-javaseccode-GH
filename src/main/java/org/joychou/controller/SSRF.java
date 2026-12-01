@@ -129,6 +129,10 @@ public class SSRF {
             }
             String downLoadImgFileName = WebUtils.getNameWithoutExtension(url) + "." + WebUtils.getFileExtension(url);
             // download
+            if (!WebUtils.isSafeHeaderValue(downLoadImgFileName)) {
+                logger.error("Illegal file name: CR/LF characters are not allowed");
+                return;
+            }
             response.setHeader("content-disposition", "attachment;fileName=" + downLoadImgFileName);
 
             URL u = new URL(url);
