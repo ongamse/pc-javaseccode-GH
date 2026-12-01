@@ -12,7 +12,6 @@ import javax.servlet.http.HttpServletRequest;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InvalidClassException;
-import java.io.ObjectInputStream;
 import java.util.Base64;
 
 import static org.springframework.web.util.WebUtils.getCookie;
@@ -28,6 +27,8 @@ public class Deserialize {
 
     protected final Logger logger = LoggerFactory.getLogger(this.getClass());
 
+    private static final int MAX_REMEMBER_ME_LENGTH = 8192;
+
     /**
      * java -jar ysoserial.jar CommonsCollections5 "open -a Calculator" | base64 <br>
      * <a href="http://localhost:8080/deserialize/rememberMe/vuln">http://localhost:8080/deserialize/rememberMe/vuln</a>
@@ -41,15 +42,27 @@ public class Deserialize {
             return "No rememberMe cookie. Right?";
         }
 
-        String rememberMe = cookie.getValue();
-        byte[] decoded = Base64.getDecoder().decode(rememberMe);
+        byte[] decoded = decodeRememberMe(cookie.getValue());
 
         ByteArrayInputStream bytes = new ByteArrayInputStream(decoded);
-        ObjectInputStream in = new ObjectInputStream(bytes);
-        in.readObject();
-        in.close();
+        try (AntObjectInputStream in = new AntObjectInputStream(bytes)) {  // throw InvalidClassException
+            in.readObject();
+        } catch (InvalidClassException e) {
+            logger.info(e.toString());
+            return e.toString();
+        }
 
         return "Are u ok?";
+    }
+
+    /**
+     * Bound the size of the untrusted cookie before Base64-decoding it.
+     */
+    private static byte[] decodeRememberMe(String rememberMe) {
+        if (rememberMe == null || rememberMe.length() > MAX_REMEMBER_ME_LENGTH) {
+            throw new IllegalArgumentException("Invalid rememberMe cookie");
+        }
+        return Base64.getDecoder().decode(rememberMe);
     }
 
     /**
@@ -66,8 +79,7 @@ public class Deserialize {
         if (null == cookie) {
             return "No rememberMe cookie. Right?";
         }
-        String rememberMe = cookie.getValue();
-        byte[] decoded = Base64.getDecoder().decode(rememberMe);
+        byte[] decoded = decodeRememberMe(cookie.getValue());
 
         ByteArrayInputStream bytes = new ByteArrayInputStream(decoded);
 
