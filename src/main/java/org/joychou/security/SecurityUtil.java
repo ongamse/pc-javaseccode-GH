@@ -51,6 +51,50 @@ public class SecurityUtil {
 
 
     /**
+     * Syntax check for a user supplied redirect target. Rejects null/empty values, control characters
+     * (CR/LF header injection), backslashes, userinfo and protocol-relative ("//host") tricks that make
+     * browsers and server-side parsers disagree about the target host.
+     *
+     * @param url redirect target
+     * @return true when the syntax is acceptable
+     */
+    public static boolean isSafeRedirectSyntax(String url) {
+        if (url == null || url.isEmpty() || url.startsWith("//")) {
+            return false;
+        }
+        for (int i = 0; i < url.length(); i++) {
+            char ch = url.charAt(i);
+            if (ch <= 0x1f || ch == 0x7f || ch == '\\') {
+                return false;
+            }
+        }
+        try {
+            return new URI(url).getRawUserInfo() == null;
+        } catch (URISyntaxException e) {
+            return false;
+        }
+    }
+
+
+    /**
+     * Validate a redirect target. A same-site absolute path ("/a/b") is allowed; an absolute http/https
+     * URL is allowed only when its host passes {@link #checkURL(String)} (safe/block domain lists).
+     *
+     * @param url redirect target
+     * @return the original url when safe; otherwise null
+     */
+    public static String safeRedirectUrl(String url) {
+        if (!isSafeRedirectSyntax(url)) {
+            return null;
+        }
+        if (url.startsWith("/")) {
+            return url;
+        }
+        return checkURL(url);
+    }
+
+
+    /**
      * 同时支持一级域名和多级域名，相关配置在resources目录下url/url_safe_domain.xml文件。
      * 优先判断黑名单，如果满足黑名单return null。
      *
