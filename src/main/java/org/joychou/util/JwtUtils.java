@@ -4,6 +4,7 @@ import com.auth0.jwt.JWT;
 import com.auth0.jwt.JWTVerifier;
 import com.auth0.jwt.algorithms.Algorithm;
 import com.auth0.jwt.exceptions.JWTVerificationException;
+import com.auth0.jwt.interfaces.DecodedJWT;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.SignatureAlgorithm;
@@ -12,11 +13,14 @@ import lombok.extern.slf4j.Slf4j;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.Date;
+import java.util.regex.Pattern;
 
 @Slf4j
 public class JwtUtils {
 
     private static final long EXPIRE = 1440 * 60 * 1000;  // 1440 Minutes, 1 DAY
+    private static final int MAX_TOKEN_LENGTH = 4096;
+    private static final Pattern TOKEN_FORMAT = Pattern.compile("^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]*$");
     private static final String SECRET = "123456";
     private static final String B64_SECRET = Base64.getEncoder().encodeToString(SECRET.getBytes(StandardCharsets.UTF_8));
 
@@ -70,25 +74,41 @@ public class JwtUtils {
      * @return Valid token returns true. Invalid token returns false.
      */
     public static Boolean verifyTokenByJavaJwt(String token) {
+        return verifyAndDecodeByJavaJwt(token) != null;
+    }
+
+    /**
+     * Verify the token signature (HMAC256 only, so unsigned / alg=none tokens are rejected)
+     * and return the verified, decoded token.
+     *
+     * @param token token
+     * @return the verified token, or null when the token is malformed or invalid (fail closed)
+     */
+    private static DecodedJWT verifyAndDecodeByJavaJwt(String token) {
+        // Bound and shape-check the untrusted token before any Base64 decoding happens.
+        if (token == null || token.length() > MAX_TOKEN_LENGTH || !TOKEN_FORMAT.matcher(token).matches()) {
+            log.error("token is malformed");
+            return null;
+        }
         try {
             Algorithm algorithm = Algorithm.HMAC256(SECRET);
             JWTVerifier verifier = JWT.require(algorithm).build();
-            verifier.verify(token);
-            return true;
+            return verifier.verify(token);
         } catch (JWTVerificationException exception){
             log.error(exception.toString());
-            return false;
+            return null;
         }
     }
 
 
     public static String getNicknameByJavaJwt(String token) {
-        // If the signature is not verified, there will be security issues.
-        if (!verifyTokenByJavaJwt(token)) {
+        // Read claims only from the token returned by the verifier, never from an unverified decode.
+        DecodedJWT verified = verifyAndDecodeByJavaJwt(token);
+        if (verified == null) {
             log.error("token is invalid");
             return null;
         }
-        return JWT.decode(token).getClaim("nickname").asString();
+        return verified.getClaim("nickname").asString();
     }
 
 

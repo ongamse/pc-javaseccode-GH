@@ -46,8 +46,25 @@ public class AntObjectInputStream extends ObjectInputStream {
             }
         }
 
-        return super.resolveClass(desc);
+        // Allowlist: only these classes may be deserialized.
+        for (String allowClass : ALLOW_CLASSES) {
+            if (className.equals(allowClass)) {
+                return super.resolveClass(desc);
+            }
+        }
+
+        throw new InvalidClassException("Unauthorized deserialization attempt", className);
     }
+
+    private static final String[] ALLOW_CLASSES = {
+            "org.joychou.security.AntObjectInputStream$MyObject",
+            "org.joychou.dao.User",
+            "java.lang.String",
+            "java.lang.Number",
+            "java.lang.Integer",
+            "java.lang.Long",
+            "java.lang.Boolean"
+    };
 
     public static void main(String args[]) throws Exception{
         // 定义myObj对象

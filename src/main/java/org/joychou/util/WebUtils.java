@@ -21,6 +21,27 @@ public class WebUtils {
         return s.hasNext() ? s.next() : "";
     }
 
+    /**
+     * Check that a value can be placed into an HTTP header without enabling header injection
+     * (response splitting). Values containing CR, LF or NUL are rejected.
+     *
+     * @param value the candidate header value
+     * @return true when the value is null or contains no CR, LF or NUL character
+     */
+    public static boolean isSafeHeaderValue(String value) {
+        if (value == null) {
+            return true;
+        }
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            if (ch == '\r' || ch == '\n' || ch == '\0') {
+                return false;
+            }
+        }
+        return true;
+    }
+
+
     public static String getCookieValueByName(HttpServletRequest request, String cookieName) {
         Cookie cookie = org.springframework.web.util.WebUtils.getCookie(request, cookieName);
         return cookie == null ? null : cookie.getValue();
