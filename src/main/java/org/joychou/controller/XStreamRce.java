@@ -24,6 +24,9 @@ public class XStreamRce {
     public String parseXml(HttpServletRequest request) throws Exception {
         String xml = WebUtils.getRequestBody(request);
         XStream xstream = new XStream(new DomDriver());
+        // Deny-by-default type allowlist: only primitives/common value types plus User may be unmarshalled.
+        XStream.setupDefaultSecurity(xstream);
+        xstream.allowTypes(new Class[]{User.class});
         xstream.fromXML(xml);
         return "xstream";
     }

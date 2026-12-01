@@ -1,9 +1,11 @@
 package org.joychou.security.ssrf;
 
 import java.net.HttpURLConnection;
+import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.URI;
-import java.net.URL;
+import java.net.URISyntaxException;
+import java.net.UnknownHostException;
 import java.util.ArrayList;
 
 import org.apache.commons.lang.StringUtils;
@@ -71,7 +73,8 @@ public class SSRFChecker {
                     return false;  // 内网ip直接return，非内网ip继续判断是否有重定向
                 }
 
-                connection = (HttpURLConnection) new URL(finalUrl).openConnection();
+                // Only open a connection for a URL that passed the central http(s) + non-internal check
+                connection = (HttpURLConnection) validateExternalHttpUrl(finalUrl).toURL().openConnection();
                 connection.setInstanceFollowRedirects(false);
                 connection.setUseCaches(false); // 设置为false，手动处理跳转，可以拿到每个跳转的URL
                 connection.setConnectTimeout(connectTime);
@@ -92,6 +95,9 @@ public class SSRFChecker {
                     break;
             } while (connection.getResponseCode() != HttpURLConnection.HTTP_OK);
             connection.disconnect();
+        } catch (SSRFException e) {
+            logger.error("[-] SSRF check failed. " + e.getMessage() + " url: " + url);
+            return false;  // rejected by the central validator (scheme/host/internal address)
         } catch (Exception e) {
             return true;  // 如果异常了，认为是安全的，防止是超时导致的异常而验证不成功。
         }
@@ -132,17 +138,98 @@ public class SSRFChecker {
             return true;
         }
 
-        ArrayList<String> blackSubnets = WebConfig.getSsrfBlockIps();
-        for (String subnet : blackSubnets) {
-            SubnetUtils utils = new SubnetUtils(subnet);
-            if (utils.getInfo().isInRange(strIP)) {
-                logger.error("[-] SSRF check failed. Internal IP: " + strIP);
-                return true;
+        InetAddress addr;
+        try {
+            addr = InetAddress.getByName(strIP);
+        } catch (Exception e) {
+            logger.error("[-] SSRF check failed. Illegal IP: " + strIP);
+            return true;  // fail closed
+        }
+
+        // loopback / link-local (cloud metadata) / site-local / multicast / ULA / CGNAT, IPv4 and IPv6
+        if (isInternalAddress(addr)) {
+            logger.error("[-] SSRF check failed. Internal IP: " + strIP);
+            return true;
+        }
+
+        // configured blocked subnets (IPv4 only, SubnetUtils does not support IPv6)
+        if (addr instanceof Inet4Address) {
+            ArrayList<String> blackSubnets = WebConfig.getSsrfBlockIps();
+            for (String subnet : blackSubnets) {
+                SubnetUtils utils = new SubnetUtils(subnet);
+                if (utils.getInfo().isInRange(addr.getHostAddress())) {
+                    logger.error("[-] SSRF check failed. Internal IP: " + strIP);
+                    return true;
+                }
             }
         }
 
         return false;
 
+    }
+
+
+    /**
+     * Check whether a resolved address is not a public unicast address.
+     *
+     * @return true for any-local, loopback, link-local (169.254.0.0/16 incl. metadata, fe80::/10),
+     * site-local, multicast, 0.0.0.0/8, 100.64.0.0/10 and IPv6 unique local (fc00::/7) addresses.
+     */
+    public static boolean isInternalAddress(InetAddress addr) {
+        if (addr.isAnyLocalAddress() || addr.isLoopbackAddress() || addr.isLinkLocalAddress()
+                || addr.isSiteLocalAddress() || addr.isMulticastAddress()) {
+            return true;
+        }
+        byte[] b = addr.getAddress();
+        if (b.length == 4) {
+            int b0 = b[0] & 0xff;
+            int b1 = b[1] & 0xff;
+            return b0 == 0 || (b0 == 100 && b1 >= 64 && b1 <= 127);
+        }
+        return b.length == 16 && (b[0] & 0xfe) == 0xfc;
+    }
+
+
+    /**
+     * Central outbound URL check. The url must be a syntactically valid http/https URI (java.net.URI is
+     * strict, so parsing differentials such as backslashes are rejected), without userinfo, and every
+     * address the host resolves to must be a public address. Callers must connect using the returned URI
+     * (not the original string), and must not follow redirects without validating each hop again.
+     *
+     * @param url untrusted url
+     * @return the validated URI
+     * @throws SSRFException if the url must not be requested
+     */
+    public static URI validateExternalHttpUrl(String url) {
+        if (url == null) {
+            throw new SSRFException("Illegal url");
+        }
+        URI uri;
+        try {
+            uri = new URI(url);
+        } catch (URISyntaxException e) {
+            throw new SSRFException("Illegal url");
+        }
+        String scheme = uri.getScheme();
+        if (scheme == null || !("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))) {
+            throw new SSRFException("Only http or https is allowed");
+        }
+        String host = uri.getHost();
+        if (host == null || host.isEmpty() || uri.getRawUserInfo() != null) {
+            throw new SSRFException("Illegal url host");
+        }
+        InetAddress[] addrs;
+        try {
+            addrs = InetAddress.getAllByName(host);
+        } catch (UnknownHostException e) {
+            throw new SSRFException("Unresolvable host");
+        }
+        for (InetAddress addr : addrs) {
+            if (isInternalAddress(addr) || isInternalIp(addr.getHostAddress())) {
+                throw new SSRFException("Internal address is not allowed");
+            }
+        }
+        return uri;
     }
 
 
@@ -291,7 +378,7 @@ public class SSRFChecker {
         try {
             // use URI instead of URL
             URI u = new URI(url);
-            if (SecurityUtil.isHttp(url)) {
+            if (SecurityUtil.isHttp(url) && u.getHost() != null) {
                 return u.getHost();
             }
             return "";

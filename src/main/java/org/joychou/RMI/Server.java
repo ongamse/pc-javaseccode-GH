@@ -17,6 +17,9 @@ public class Server implements Hello {
         try {
             Server obj = new Server();
             Hello stub = (Hello) UnicastRemoteObject.exportObject(obj, 0);
+            // Restrict what the registry will deserialize (blocks gadget-chain payloads on bind/rebind).
+            System.setProperty("sun.rmi.registry.registryFilter",
+                    "java.lang.String;java.rmi.**;java.lang.reflect.Proxy;org.joychou.RMI.*;!*");
             LocateRegistry.createRegistry(1099);
             Registry registry = LocateRegistry.getRegistry();
             registry.bind("Hello", stub);

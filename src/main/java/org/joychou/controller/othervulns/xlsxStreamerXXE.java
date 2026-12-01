@@ -14,10 +14,10 @@ import java.io.IOException;
 
 
 /**
- * Desc:  xlsx-streamer xxe vuln code
+ * Desc:  xlsx-streamer xxe code (fixed: xlsx-streamer 2.1.0 with poi 4.0.0 parses with
+ *        StaxHelper.newXMLInputFactory, which disables DTD and external entities)
  * Usage: xl/workbook.xml
  * Ref:   https://www.itread01.com/hkpcyyp.html
- * Fix:   update xlsx-streamer to 2.1.0 or above
  *
  * @author JoyChou @2019-09-05
  */
