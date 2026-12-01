@@ -1,10 +1,12 @@
 package org.joychou.security.ssrf;
 
 import java.net.HttpURLConnection;
+import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.URL;
 import java.util.ArrayList;
+import java.util.regex.Pattern;
 
 import org.apache.commons.lang.StringUtils;
 import org.apache.commons.net.util.SubnetUtils;
@@ -18,6 +20,8 @@ public class SSRFChecker {
 
     private static final Logger logger = LoggerFactory.getLogger(SSRFChecker.class);
     private static String decimalIp;
+    private static final Pattern CANONICAL_IPV4 = Pattern.compile(
+            "^(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}$");
 
     public static boolean checkURLFckSSRF(String url) {
         if (null == url) {
@@ -66,7 +70,7 @@ public class SSRFChecker {
         try {
             do {
                 // 判断当前请求的URL是否是内网ip
-                if (isInternalIpByUrl(finalUrl)) {
+                if (!isSafeRemoteUrl(finalUrl)) {
                     logger.error("[-] SSRF check failed. Dangerous url: " + finalUrl);
                     return false;  // 内网ip直接return，非内网ip继续判断是否有重定向
                 }
@@ -96,6 +100,80 @@ public class SSRFChecker {
             return true;  // 如果异常了，认为是安全的，防止是超时导致的异常而验证不成功。
         }
         return true; // 默认返回true
+    }
+
+
+    /**
+     * Check that the url is http(s), has a real host and that the host does not resolve
+     * to any loopback, link-local (including cloud metadata), private, multicast or configured
+     * blocked address. Unresolvable or malformed urls are treated as unsafe.
+     *
+     * @param url url to check
+     * @return true if the url may be requested, false otherwise.
+     */
+    public static boolean isSafeRemoteUrl(String url) {
+        if (null == url || !SecurityUtil.isHttp(url)) {
+            return false;
+        }
+        try {
+            String host = new URI(url).getHost();
+            return host != null && isSafeHost(host);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+
+    /**
+     * Resolve the host and make sure none of its addresses is internal.
+     * Non-canonical numeric hosts (decimal, octal, short forms) are rejected because
+     * different network libraries interpret them differently.
+     *
+     * @param host host name or ip literal
+     * @return true if every resolved address is public, false otherwise.
+     */
+    public static boolean isSafeHost(String host) {
+        if (StringUtils.isEmpty(host)) {
+            return false;
+        }
+        if (isNumberOrDot(host) && !CANONICAL_IPV4.matcher(host).matches()) {
+            logger.error("[-] SSRF check failed. Non-canonical numeric host: " + host);
+            return false;
+        }
+        try {
+            InetAddress[] addresses = InetAddress.getAllByName(host);
+            if (addresses.length == 0) {
+                return false;
+            }
+            for (InetAddress address : addresses) {
+                if (isBlockedAddress(address)) {
+                    logger.error("[-] SSRF check failed. Internal IP: " + address.getHostAddress());
+                    return false;
+                }
+            }
+            return true;
+        } catch (Exception e) {
+            logger.error("isSafeHost exception " + e.getMessage());
+            return false;
+        }
+    }
+
+
+    private static boolean isBlockedAddress(InetAddress address) {
+        if (address.isAnyLocalAddress() || address.isLoopbackAddress() || address.isLinkLocalAddress()
+                || address.isSiteLocalAddress() || address.isMulticastAddress()) {
+            return true;
+        }
+        byte[] b = address.getAddress();
+        if (address instanceof Inet6Address) {
+            // fc00::/7 unique local addresses
+            return (b[0] & 0xFE) == 0xFC;
+        }
+        // 100.64.0.0/10 carrier-grade NAT
+        if ((b[0] & 0xFF) == 100 && (b[1] & 0xC0) == 64) {
+            return true;
+        }
+        return isInternalIp(address.getHostAddress());
     }
 
 
@@ -291,7 +369,7 @@ public class SSRFChecker {
         try {
             // use URI instead of URL
             URI u = new URI(url);
-            if (SecurityUtil.isHttp(url)) {
+            if (SecurityUtil.isHttp(url) && u.getHost() != null) {
                 return u.getHost();
             }
             return "";
