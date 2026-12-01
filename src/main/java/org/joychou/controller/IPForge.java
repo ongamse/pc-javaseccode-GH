@@ -1,6 +1,8 @@
 package org.joychou.controller;
 
+import org.joychou.util.WebUtils;
 import org.apache.commons.lang.StringUtils;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.bind.annotation.RestController;
@@ -16,6 +18,10 @@ import javax.servlet.http.HttpServletRequest;
 @RequestMapping("/ip")
 public class IPForge {
 
+    // Comma separated exact addresses of reverse proxies allowed to set X-Real-IP.
+    @Value("${joychou.security.trusted.proxies:127.0.0.1,0:0:0:0:0:0:0:1}")
+    private String trustedProxies;
+
     // no any proxy
     @RequestMapping("/noproxy")
     public static String noProxy(HttpServletRequest request) {
@@ -30,17 +36,31 @@ public class IPForge {
      */
     @RequestMapping("/proxy")
     @ResponseBody
-    public static String proxy(HttpServletRequest request) {
-        String ip = request.getHeader("X-Real-IP");
-        if (StringUtils.isNotBlank(ip)) {
-            return ip;
-        } else {
-            String remoteAddr = request.getRemoteAddr();
-            if (StringUtils.isNotBlank(remoteAddr)) {
-                return remoteAddr;
+    public String proxy(HttpServletRequest request) {
+        String remoteAddr = request.getRemoteAddr();
+        // X-Real-IP is client controlled; only honour it when the direct peer is a trusted proxy.
+        if (isTrustedProxy(remoteAddr)) {
+            String ip = request.getHeader("X-Real-IP");
+            if (StringUtils.isNotBlank(ip)) {
+                return WebUtils.escapeHtml(ip);
             }
         }
+        if (StringUtils.isNotBlank(remoteAddr)) {
+            return WebUtils.escapeHtml(remoteAddr);
+        }
         return "";
+    }
+
+    private boolean isTrustedProxy(String remoteAddr) {
+        if (StringUtils.isBlank(remoteAddr) || StringUtils.isBlank(trustedProxies)) {
+            return false;
+        }
+        for (String proxy : trustedProxies.split(",")) {
+            if (remoteAddr.equals(proxy.trim())) {
+                return true;
+            }
+        }
+        return false;
     }
 
 

@@ -98,9 +98,9 @@ public class SSRF {
     public String request(@RequestParam String url) {
         try {
             SecurityUtil.startSSRFHook();
-            return HttpUtils.request(url);
+            return WebUtils.escapeHtml(HttpUtils.request(url));
         } catch (SSRFException | IOException e) {
-            return e.getMessage();
+            return WebUtils.escapeHtml(e.getMessage());
         } finally {
             SecurityUtil.stopSSRFHook();
         }
@@ -120,9 +120,14 @@ public class SSRF {
         InputStream inputStream = null;
         OutputStream outputStream = null;
         try {
+            // Only http/https urls that do not point to internal addresses may be downloaded.
+            if (!SecurityUtil.isHttp(url) || !SecurityUtil.checkSSRFWithoutRedirect(url)) {
+                response.sendError(HttpServletResponse.SC_BAD_REQUEST, "SSRF check failed");
+                return;
+            }
             String downLoadImgFileName = WebUtils.getNameWithoutExtension(url) + "." + WebUtils.getFileExtension(url);
             // download
-            response.setHeader("content-disposition", "attachment;fileName=" + downLoadImgFileName);
+            response.setHeader("content-disposition", "attachment;fileName=" + WebUtils.sanitizeHeaderValue(downLoadImgFileName));
 
             URL u = new URL(url);
             int length;
