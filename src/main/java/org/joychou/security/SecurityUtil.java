@@ -22,6 +22,9 @@ import java.util.regex.Pattern;
 public class SecurityUtil {
 
     private static final Pattern FILTER_PATTERN = Pattern.compile("^[a-zA-Z0-9_/\\.-]+$");
+    private static final java.util.Set<String> ALLOWED_COMMANDS = new java.util.HashSet<String>(
+            java.util.Arrays.asList("whoami", "id", "date", "pwd", "uname", "hostname", "ls"));
+    private static final int MAX_COMMAND_ARGS = 8;
     private static Logger logger = LoggerFactory.getLogger(SecurityUtil.class);
 
 
@@ -264,6 +267,35 @@ public class SecurityUtil {
         }
 
         return input;
+    }
+
+
+    /**
+     * Split a user supplied command line into an argv array, but only when the executable is on the
+     * read-only allowlist and every argument consists of <code>a-zA-Z0-9_/.-</code> characters.
+     * The result must be executed WITHOUT a shell (Runtime.exec(String[]) / ProcessBuilder(argv)).
+     *
+     * @param cmd command line, e.g. "ls -la /tmp"
+     * @return argv array, or null if the command or any argument is not permitted
+     */
+    public static String[] safeCommand(String cmd) {
+        if (cmd == null) {
+            return null;
+        }
+        String trimmed = cmd.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        String[] argv = trimmed.split("\\s+");
+        if (argv.length > MAX_COMMAND_ARGS || !ALLOWED_COMMANDS.contains(argv[0])) {
+            return null;
+        }
+        for (int i = 1; i < argv.length; i++) {
+            if (!FILTER_PATTERN.matcher(argv[i]).matches()) {
+                return null;
+            }
+        }
+        return argv;
     }
 
 
