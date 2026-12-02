@@ -11,6 +11,10 @@ import java.io.UnsupportedEncodingException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URLDecoder;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.regex.Pattern;
 
@@ -18,6 +22,9 @@ import java.util.regex.Pattern;
 public class SecurityUtil {
 
     private static final Pattern FILTER_PATTERN = Pattern.compile("^[a-zA-Z0-9_/\\.-]+$");
+    private static final java.util.Set<String> ALLOWED_COMMANDS = new java.util.HashSet<String>(
+            java.util.Arrays.asList("whoami", "id", "date", "pwd", "uname", "hostname", "ls"));
+    private static final int MAX_COMMAND_ARGS = 8;
     private static Logger logger = LoggerFactory.getLogger(SecurityUtil.class);
 
 
@@ -199,12 +206,119 @@ public class SecurityUtil {
     }
 
 
+    /**
+     * Strip any directory component from a client supplied file name.
+     *
+     * @param name client supplied file name
+     * @return the bare file name; null if it is null, empty, contains NUL or is "." / ".."
+     */
+    public static String sanitizeFileName(String name) {
+        if (name == null || name.indexOf('\0') != -1) {
+            return null;
+        }
+        String temp = name.replace('\\', '/');
+        temp = temp.substring(temp.lastIndexOf('/') + 1);
+        if (temp.isEmpty() || temp.equals(".") || temp.equals("..")) {
+            return null;
+        }
+        return temp;
+    }
+
+
+    /**
+     * Resolve a user supplied path against a base directory and make sure the result
+     * stays inside that directory (rejects "..", absolute paths and symlink escapes).
+     *
+     * @param baseDir  allowed base directory
+     * @param userPath user supplied relative path
+     * @return the resolved path; null if it escapes baseDir or is invalid
+     */
+    public static Path resolveInDir(String baseDir, String userPath) {
+        if (baseDir == null || userPath == null) {
+            return null;
+        }
+        try {
+            Path base = Paths.get(baseDir).toAbsolutePath().normalize();
+            Path resolved = base.resolve(userPath).normalize();
+            if (!resolved.startsWith(base)) {
+                return null;
+            }
+
+            // Symlink check: the closest existing ancestor must really live under the real base.
+            Path realBase = base.toRealPath();
+            Path existing = resolved;
+            while (existing != null && !Files.exists(existing)) {
+                existing = existing.getParent();
+            }
+            if (existing == null || !existing.toRealPath().startsWith(realBase)) {
+                return null;
+            }
+            return resolved;
+        } catch (InvalidPathException | IOException e) {
+            logger.info("Illegal path: " + e.toString());
+            return null;
+        }
+    }
+
+
+    /**
+     * Remove CR, LF and other control characters from a value before it is written into an HTTP
+     * response header, to prevent header injection / response splitting.
+     *
+     * @param value untrusted header value
+     * @return the value without control characters; null if value is null
+     */
+    public static String sanitizeHeaderValue(String value) {
+        if (value == null) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            if ((ch < 0x20 && ch != '\t') || ch == 0x7f) {
+                continue;
+            }
+            sb.append(ch);
+        }
+        return sb.toString();
+    }
+
+
     public static String cmdFilter(String input) {
         if (!FILTER_PATTERN.matcher(input).matches()) {
             return null;
         }
 
         return input;
+    }
+
+
+    /**
+     * Split a user supplied command line into an argv array, but only when the executable is on the
+     * read-only allowlist and every argument consists of <code>a-zA-Z0-9_/.-</code> characters.
+     * The result must be executed WITHOUT a shell (Runtime.exec(String[]) / ProcessBuilder(argv)).
+     *
+     * @param cmd command line, e.g. "ls -la /tmp"
+     * @return argv array, or null if the command or any argument is not permitted
+     */
+    public static String[] safeCommand(String cmd) {
+        if (cmd == null) {
+            return null;
+        }
+        String trimmed = cmd.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        String[] argv = trimmed.split("\\s+");
+        if (argv.length > MAX_COMMAND_ARGS || !ALLOWED_COMMANDS.contains(argv[0])) {
+            return null;
+        }
+        for (int i = 1; i < argv.length; i++) {
+            if (!FILTER_PATTERN.matcher(argv[i]).matches()) {
+                return null;
+            }
+        }
+        return argv;
     }
 
 
