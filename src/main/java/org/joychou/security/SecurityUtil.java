@@ -23,6 +23,7 @@ import java.util.regex.Pattern;
 public class SecurityUtil {
 
     private static final Pattern FILTER_PATTERN = Pattern.compile("^[a-zA-Z0-9_/\\.-]+$");
+    private static final Pattern HEADER_UNSAFE_CHARS = Pattern.compile("[\\r\\n\\u0000]");
     private static final Pattern JDBC_URL_PATTERN =
             Pattern.compile("^jdbc:(postgresql|db2)://([A-Za-z0-9][A-Za-z0-9.-]{0,252})(:[0-9]{1,5})?/[A-Za-z0-9_]{1,63}$");
     private static Logger logger = LoggerFactory.getLogger(SecurityUtil.class);
@@ -36,6 +37,21 @@ public class SecurityUtil {
      */
     public static boolean isHttp(String url) {
         return url.startsWith("http://") || url.startsWith("https://");
+    }
+
+
+    /**
+     * Remove CR, LF and NUL from a value before it is written into an HTTP response header,
+     * so attacker-controlled data cannot split the response (CWE-113).
+     *
+     * @param value untrusted header value
+     * @return the value without CR/LF/NUL; null stays null
+     */
+    public static String sanitizeHeaderValue(String value) {
+        if (value == null) {
+            return null;
+        }
+        return HEADER_UNSAFE_CHARS.matcher(value).replaceAll("");
     }
 
 
