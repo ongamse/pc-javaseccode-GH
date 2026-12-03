@@ -12,6 +12,10 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URLDecoder;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 
@@ -205,6 +209,41 @@ public class SecurityUtil {
         }
 
         return input;
+    }
+
+
+    /**
+     * Commands that may be run on behalf of a remote caller.
+     */
+    private static final Set<String> ALLOWED_COMMANDS = Collections.unmodifiableSet(
+            new HashSet<String>(Arrays.asList("whoami", "id", "pwd", "date", "uname", "hostname", "ls")));
+
+    /**
+     * Split a user supplied command line into an argv array that can be passed to
+     * ProcessBuilder / Runtime.exec(String[]) without a shell. The program must be on the
+     * allowlist and every token must pass {@link #cmdFilter(String)}.
+     *
+     * @param cmd user supplied command line
+     * @return argv array, or null when the command is not allowed
+     */
+    public static String[] allowedCommandArgs(String cmd) {
+        if (cmd == null) {
+            return null;
+        }
+        String trimmed = cmd.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        String[] args = trimmed.split("\\s+");
+        if (!ALLOWED_COMMANDS.contains(args[0])) {
+            return null;
+        }
+        for (String arg : args) {
+            if (cmdFilter(arg) == null) {
+                return null;
+            }
+        }
+        return args;
     }
 
 
