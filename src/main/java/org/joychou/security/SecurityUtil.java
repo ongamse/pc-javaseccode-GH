@@ -12,12 +12,20 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URLDecoder;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 
 public class SecurityUtil {
 
     private static final Pattern FILTER_PATTERN = Pattern.compile("^[a-zA-Z0-9_/\\.-]+$");
+    private static final Pattern HEADER_UNSAFE_CHARS = Pattern.compile("[\\r\\n\\u0000]");
+    private static final Pattern JDBC_URL_PATTERN =
+            Pattern.compile("^jdbc:(postgresql|db2)://([A-Za-z0-9][A-Za-z0-9.-]{0,252})(:[0-9]{1,5})?/[A-Za-z0-9_]{1,63}$");
     private static Logger logger = LoggerFactory.getLogger(SecurityUtil.class);
 
 
@@ -33,6 +41,51 @@ public class SecurityUtil {
 
 
     /**
+     * Remove CR, LF and NUL from a value before it is written into an HTTP response header,
+     * so attacker-controlled data cannot split the response (CWE-113).
+     *
+     * @param value untrusted header value
+     * @return the value without CR/LF/NUL; null stays null
+     */
+    public static String sanitizeHeaderValue(String value) {
+        if (value == null) {
+            return null;
+        }
+        return HEADER_UNSAFE_CHARS.matcher(value).replaceAll("");
+    }
+
+
+    /**
+     * Validate a CORS request Origin against the configured domain allowlist (see {@link #checkURL(String)}).
+     * The value must be a bare http/https origin (<code>scheme://host[:port]</code>): it is parsed with
+     * {@link java.net.URI} and must not carry user info, path, query or fragment, so the returned value
+     * is exactly the origin that was verified and is safe to echo in Access-Control-Allow-Origin.
+     *
+     * @param origin untrusted value of the Origin request header
+     * @return the original origin when allowed; null otherwise (including null and the literal "null")
+     */
+    public static String checkCorsOrigin(String origin) {
+        if (origin == null) {
+            return null;
+        }
+        try {
+            URI uri = new URI(origin);
+            if (uri.getHost() == null || uri.getRawUserInfo() != null
+                    || uri.getRawQuery() != null || uri.getRawFragment() != null) {
+                return null;
+            }
+            String path = uri.getRawPath();
+            if (path != null && !path.isEmpty()) {
+                return null;
+            }
+        } catch (URISyntaxException e) {
+            return null;
+        }
+        return checkURL(origin);
+    }
+
+
+    /**
      * Get http url host.
      *
      * @param url url
@@ -41,7 +94,8 @@ public class SecurityUtil {
     public static String gethost(String url) {
         try {
             URI uri = new URI(url);
-            return uri.getHost().toLowerCase();
+            String host = uri.getHost();
+            return host == null ? "" : host.toLowerCase();
         } catch (URISyntaxException e) {
             return "";
         }
@@ -102,6 +156,66 @@ public class SecurityUtil {
 
 
     /**
+     * Validate an untrusted redirect target (CWE-601). Accepted targets are:
+     * <ul>
+     *   <li>a same-origin absolute path (<code>/a/b?x=1</code>), without scheme or authority;
+     *       <code>//host</code> and backslash forms are rejected;</li>
+     *   <li>an absolute http/https url that passes {@link #checkURL(String)} (configured host allowlist).</li>
+     * </ul>
+     * The target is parsed with {@link java.net.URI}, which rejects control characters, spaces,
+     * backslashes and braces, so the checked string is exactly what the redirect will use.
+     *
+     * @param url untrusted redirect target
+     * @return the original url when safe; null otherwise
+     */
+    public static String checkRedirectURL(String url) {
+        if (url == null || url.isEmpty()) {
+            return null;
+        }
+        try {
+            URI uri = new URI(url);
+            if (uri.getScheme() == null && uri.getRawAuthority() == null) {
+                String path = uri.getRawPath();
+                if (path != null && path.startsWith("/") && !path.startsWith("//")
+                        && !url.startsWith("//")) {
+                    return url;
+                }
+                return null;
+            }
+        } catch (URISyntaxException e) {
+            return null;
+        }
+        return checkURL(url);
+    }
+
+
+    /**
+     * Validate an absolute http/https redirect target against a caller supplied domain allowlist.
+     * The host is taken from {@link java.net.URI} (strict parser); it must be a subdomain of an
+     * allowed domain (<code>host.endsWith("." + domain)</code>); the bare domain itself is not accepted.
+     *
+     * @param url            untrusted redirect target
+     * @param allowedDomains allowed domains
+     * @return the original url when safe; null otherwise
+     */
+    public static String checkRedirectURL(String url, Iterable<String> allowedDomains) {
+        if (url == null || !isHttp(url)) {
+            return null;
+        }
+        String host = gethost(url);
+        if (host.isEmpty()) {
+            return null;
+        }
+        for (String domain : allowedDomains) {
+            if (host.endsWith("." + domain)) {
+                return url;
+            }
+        }
+        return null;
+    }
+
+
+    /**
      * 通过自定义白名单域名处理SSRF漏洞。如果URL范围收敛，强烈建议使用该方案。
      * 这是最简单也最有效的修复方式。因为SSRF都是发起URL请求时造成，大多数场景是图片场景，一般图片的域名都是CDN或者OSS等，所以限定域名白名单即可完成SSRF漏洞修复。
      *
@@ -147,6 +261,28 @@ public class SecurityUtil {
             return false;
         }
         return !SSRFChecker.isInternalIpByUrl(url);
+    }
+
+    /**
+     * Only plain <code>jdbc:postgresql://host[:port]/db</code> and <code>jdbc:db2://host[:port]/db</code>
+     * urls are accepted. Connection properties (query string, <code>:key=value;</code> suffix) are rejected
+     * because they can load arbitrary classes / files, and the host must not resolve to an internal address.
+     *
+     * @param jdbcUrl user supplied jdbc url
+     * @return Safe url returns original url; Illegal url returns null.
+     */
+    public static String checkJdbcUrl(String jdbcUrl) {
+        if (jdbcUrl == null) {
+            return null;
+        }
+        Matcher m = JDBC_URL_PATTERN.matcher(jdbcUrl);
+        if (!m.matches()) {
+            return null;
+        }
+        if (SSRFChecker.isInternalIpByUrl("http://" + m.group(2) + "/")) {
+            return null;
+        }
+        return jdbcUrl;
     }
 
     /**
@@ -205,6 +341,41 @@ public class SecurityUtil {
         }
 
         return input;
+    }
+
+
+    /**
+     * Commands that may be run on behalf of a remote caller.
+     */
+    private static final Set<String> ALLOWED_COMMANDS = Collections.unmodifiableSet(
+            new HashSet<String>(Arrays.asList("whoami", "id", "pwd", "date", "uname", "hostname", "ls")));
+
+    /**
+     * Split a user supplied command line into an argv array that can be passed to
+     * ProcessBuilder / Runtime.exec(String[]) without a shell. The program must be on the
+     * allowlist and every token must pass {@link #cmdFilter(String)}.
+     *
+     * @param cmd user supplied command line
+     * @return argv array, or null when the command is not allowed
+     */
+    public static String[] allowedCommandArgs(String cmd) {
+        if (cmd == null) {
+            return null;
+        }
+        String trimmed = cmd.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        String[] args = trimmed.split("\\s+");
+        if (!ALLOWED_COMMANDS.contains(args[0])) {
+            return null;
+        }
+        for (String arg : args) {
+            if (cmdFilter(arg) == null) {
+                return null;
+            }
+        }
+        return args;
     }
 
 
