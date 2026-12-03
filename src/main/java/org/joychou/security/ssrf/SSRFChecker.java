@@ -82,7 +82,9 @@ public class SSRFChecker {
                     String redirectedUrl = connection.getHeaderField("Location");
                     if (null == redirectedUrl)
                         break;
-                    finalUrl = redirectedUrl;
+                    // Resolve relative redirects against the current URL; the next loop
+                    // iteration validates the resulting absolute URL before any request.
+                    finalUrl = URI.create(finalUrl).resolve(redirectedUrl).toString();
                     i += 1;  // 重定向次数加1
                     logger.info("redirected url: " + finalUrl);
                     if (i == checkTimes) {
@@ -93,7 +95,8 @@ public class SSRFChecker {
             } while (connection.getResponseCode() != HttpURLConnection.HTTP_OK);
             connection.disconnect();
         } catch (Exception e) {
-            return true;  // 如果异常了，认为是安全的，防止是超时导致的异常而验证不成功。
+            logger.error("[-] SSRF check failed. Exception: " + e.getMessage());
+            return false;  // Fail closed: an unverifiable url is not safe.
         }
         return true; // 默认返回true
     }
@@ -107,16 +110,32 @@ public class SSRFChecker {
     public static boolean isInternalIpByUrl(String url) {
 
         String host = url2host(url);
-        if (host.equals("")) {
+        if (host == null || host.equals("")) {
             return true; // 异常URL当成内网IP等非法URL处理
         }
 
-        String ip = host2ip(host);
-        if (ip.equals("")) {
-            return true; // 如果域名转换为IP异常，则认为是非法URL
+        // Octal host (e.g. 012.23.78.233) must be converted before resolving.
+        if (isOctalIP(host)) {
+            host = decimalIp;
         }
 
-        return isInternalIp(ip);
+        // Check every address the host resolves to, not only the first one.
+        InetAddress[] addresses;
+        try {
+            addresses = InetAddress.getAllByName(host);
+        } catch (Exception e) {
+            logger.error("host2ip exception " + e.getMessage());
+            return true; // 如果域名转换为IP异常，则认为是非法URL
+        }
+        if (addresses == null || addresses.length == 0) {
+            return true;
+        }
+        for (InetAddress address : addresses) {
+            if (isInternalIp(address.getHostAddress())) {
+                return true;
+            }
+        }
+        return false;
     }
 
 
@@ -132,8 +151,34 @@ public class SSRFChecker {
             return true;
         }
 
+        // Built-in blocks (loopback, link-local incl. cloud metadata 169.254.169.254,
+        // site-local, any-local, multicast), independent of the configured subnet list.
+        // Only IP literals are parsed here, so no DNS request is sent.
+        if (strIP.indexOf(':') >= 0 || isNumberOrDot(strIP)) {
+            try {
+                InetAddress addr = InetAddress.getByName(strIP);
+                if (addr.isAnyLocalAddress() || addr.isLoopbackAddress() || addr.isLinkLocalAddress()
+                        || addr.isSiteLocalAddress() || addr.isMulticastAddress()) {
+                    logger.error("[-] SSRF check failed. Internal IP: " + strIP);
+                    return true;
+                }
+                byte[] raw = addr.getAddress();
+                // IPv6 unique local addresses fc00::/7
+                if (raw.length == 16 && (raw[0] & 0xfe) == 0xfc) {
+                    logger.error("[-] SSRF check failed. Internal IP: " + strIP);
+                    return true;
+                }
+            } catch (Exception e) {
+                logger.error("[-] SSRF check failed. Illegal IP: " + strIP);
+                return true;
+            }
+        }
+
         ArrayList<String> blackSubnets = WebConfig.getSsrfBlockIps();
         for (String subnet : blackSubnets) {
+            if (strIP.indexOf(':') >= 0) {
+                continue; // SubnetUtils only supports IPv4; IPv6 internal ranges handled above
+            }
             SubnetUtils utils = new SubnetUtils(subnet);
             if (utils.getInfo().isInRange(strIP)) {
                 logger.error("[-] SSRF check failed. Internal IP: " + strIP);

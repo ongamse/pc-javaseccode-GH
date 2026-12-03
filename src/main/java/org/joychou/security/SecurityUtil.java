@@ -16,12 +16,15 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 
 public class SecurityUtil {
 
     private static final Pattern FILTER_PATTERN = Pattern.compile("^[a-zA-Z0-9_/\\.-]+$");
+    private static final Pattern JDBC_URL_PATTERN =
+            Pattern.compile("^jdbc:(postgresql|db2)://([A-Za-z0-9][A-Za-z0-9.-]{0,252})(:[0-9]{1,5})?/[A-Za-z0-9_]{1,63}$");
     private static Logger logger = LoggerFactory.getLogger(SecurityUtil.class);
 
 
@@ -45,7 +48,8 @@ public class SecurityUtil {
     public static String gethost(String url) {
         try {
             URI uri = new URI(url);
-            return uri.getHost().toLowerCase();
+            String host = uri.getHost();
+            return host == null ? "" : host.toLowerCase();
         } catch (URISyntaxException e) {
             return "";
         }
@@ -151,6 +155,28 @@ public class SecurityUtil {
             return false;
         }
         return !SSRFChecker.isInternalIpByUrl(url);
+    }
+
+    /**
+     * Only plain <code>jdbc:postgresql://host[:port]/db</code> and <code>jdbc:db2://host[:port]/db</code>
+     * urls are accepted. Connection properties (query string, <code>:key=value;</code> suffix) are rejected
+     * because they can load arbitrary classes / files, and the host must not resolve to an internal address.
+     *
+     * @param jdbcUrl user supplied jdbc url
+     * @return Safe url returns original url; Illegal url returns null.
+     */
+    public static String checkJdbcUrl(String jdbcUrl) {
+        if (jdbcUrl == null) {
+            return null;
+        }
+        Matcher m = JDBC_URL_PATTERN.matcher(jdbcUrl);
+        if (!m.matches()) {
+            return null;
+        }
+        if (SSRFChecker.isInternalIpByUrl("http://" + m.group(2) + "/")) {
+            return null;
+        }
+        return jdbcUrl;
     }
 
     /**
