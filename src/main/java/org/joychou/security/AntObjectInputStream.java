@@ -36,14 +36,22 @@ public class AntObjectInputStream extends ObjectInputStream {
         // Deserialize class name: org.joychou.security.AntObjectInputStream$MyObject
         logger.info("Deserialize class name: " + className);
 
-        String[] denyClasses = {"java.net.InetAddress",
-                                "org.apache.commons.collections.Transformer",
-                                "org.apache.commons.collections.functors"};
+        // Allowlist: only these classes may be deserialized.
+        String[] allowClasses = {"org.joychou.security.AntObjectInputStream$MyObject",
+                                 "org.joychou.dao.User",
+                                 "java.lang.String",
+                                 "java.lang.Integer",
+                                 "java.lang.Number"};
 
-        for (String denyClass : denyClasses) {
-            if (className.startsWith(denyClass)) {
-                throw new InvalidClassException("Unauthorized deserialization attempt", className);
+        boolean allowed = false;
+        for (String allowClass : allowClasses) {
+            if (className.equals(allowClass)) {
+                allowed = true;
+                break;
             }
+        }
+        if (!allowed) {
+            throw new InvalidClassException("Unauthorized deserialization attempt", className);
         }
 
         return super.resolveClass(desc);
