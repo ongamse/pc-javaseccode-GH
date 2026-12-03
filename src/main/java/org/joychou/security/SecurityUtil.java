@@ -56,6 +56,36 @@ public class SecurityUtil {
 
 
     /**
+     * Validate a CORS request Origin against the configured domain allowlist (see {@link #checkURL(String)}).
+     * The value must be a bare http/https origin (<code>scheme://host[:port]</code>): it is parsed with
+     * {@link java.net.URI} and must not carry user info, path, query or fragment, so the returned value
+     * is exactly the origin that was verified and is safe to echo in Access-Control-Allow-Origin.
+     *
+     * @param origin untrusted value of the Origin request header
+     * @return the original origin when allowed; null otherwise (including null and the literal "null")
+     */
+    public static String checkCorsOrigin(String origin) {
+        if (origin == null) {
+            return null;
+        }
+        try {
+            URI uri = new URI(origin);
+            if (uri.getHost() == null || uri.getRawUserInfo() != null
+                    || uri.getRawQuery() != null || uri.getRawFragment() != null) {
+                return null;
+            }
+            String path = uri.getRawPath();
+            if (path != null && !path.isEmpty()) {
+                return null;
+            }
+        } catch (URISyntaxException e) {
+            return null;
+        }
+        return checkURL(origin);
+    }
+
+
+    /**
      * Get http url host.
      *
      * @param url url
