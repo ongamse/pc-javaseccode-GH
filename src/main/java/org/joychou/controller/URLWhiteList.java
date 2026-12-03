@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.*;
 import javax.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -109,12 +110,13 @@ public class URLWhiteList {
         String host = SecurityUtil.gethost(url);
         logger.info("host:  " + host);
 
-        // endsWith .
-        for (String domain : domainwhitelist) {
-            if (host.endsWith("." + domain)) {
-                res.sendRedirect(url);
-                return;
-            }
+        // endsWith . (subdomain of a whitelisted domain; host comes from the strict java.net.URI parser)
+        if (host.isEmpty()) {
+            return;
+        }
+        String safeUrl = SecurityUtil.checkRedirectURL(url, Arrays.asList(domainwhitelist));
+        if (safeUrl != null) {
+            res.sendRedirect(safeUrl);
         }
 
     }
