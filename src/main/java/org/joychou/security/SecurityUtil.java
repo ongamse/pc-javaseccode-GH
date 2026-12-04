@@ -54,6 +54,19 @@ public class SecurityUtil {
 
 
     /**
+     * Return the request Origin only when it passes the project origin allowlist
+     * ({@link #checkURL(String)}); the result is safe to echo in Access-Control-Allow-Origin.
+     *
+     * @param origin untrusted Origin request header, may be null
+     * @return the allowlisted origin, or null if absent or not allowed (CORS headers must be omitted)
+     */
+    public static String safeCorsOrigin(String origin) {
+        String checked = checkURL(origin);
+        return checked == null ? null : sanitizeHeaderValue(checked);
+    }
+
+
+    /**
      * Check a JSONP callback name against a strict JavaScript identifier allowlist
      * (identifiers optionally joined by dots, at most 64 characters).
      *
