@@ -18,7 +18,25 @@ import java.util.regex.Pattern;
 public class SecurityUtil {
 
     private static final Pattern FILTER_PATTERN = Pattern.compile("^[a-zA-Z0-9_/\\.-]+$");
+    private static final Pattern BASE64_PATTERN = Pattern.compile("^[A-Za-z0-9+/]*={0,2}$");
     private static Logger logger = LoggerFactory.getLogger(SecurityUtil.class);
+
+
+    /**
+     * Decode untrusted Base64 input after bounding its size and checking its alphabet.
+     *
+     * @param input     untrusted Base64 (standard alphabet) string
+     * @param maxLength maximum accepted length of the encoded string
+     * @return decoded bytes
+     * @throws IllegalArgumentException if the input is null, oversized or malformed
+     */
+    public static byte[] decodeBase64Bounded(String input, int maxLength) {
+        if (input == null || input.isEmpty() || input.length() > maxLength
+                || !BASE64_PATTERN.matcher(input).matches()) {
+            throw new IllegalArgumentException("Invalid Base64 input");
+        }
+        return java.util.Base64.getDecoder().decode(input);
+    }
 
 
     /**
