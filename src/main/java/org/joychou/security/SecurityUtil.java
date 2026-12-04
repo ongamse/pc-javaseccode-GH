@@ -25,7 +25,8 @@ public class SecurityUtil {
             java.util.Arrays.asList("whoami", "id", "date", "hostname", "uname", "pwd", "ls"));
     private static final Pattern BASE64_PATTERN = Pattern.compile("^[A-Za-z0-9+/]*={0,2}$");
     private static final Pattern JSONP_CALLBACK_PATTERN = Pattern.compile("^[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)*$");
-    private static Logger logger = LoggerFactory.getLogger(SecurityUtil.class);
+    private static final Pattern HEADER_CONTROL_CHARS = Pattern.compile("[\\u0000-\\u0008\\u000A-\\u001F\\u007F]");
+    private static Logger logger =LoggerFactory.getLogger(SecurityUtil.class);
 
 
     /**
@@ -36,6 +37,19 @@ public class SecurityUtil {
      */
     public static String htmlEscape(String input) {
         return input == null ? null : HtmlUtils.htmlEscape(input);
+    }
+
+
+    /**
+     * Remove CR, LF and other control characters (tab is kept) from untrusted data before it is
+     * written to an HTTP response header, redirect Location or cookie value, preventing
+     * header injection / response splitting.
+     *
+     * @param value untrusted header value, may be null
+     * @return the sanitized value, or null if value is null
+     */
+    public static String sanitizeHeaderValue(String value) {
+        return value == null ? null : HEADER_CONTROL_CHARS.matcher(value).replaceAll("");
     }
 
 
