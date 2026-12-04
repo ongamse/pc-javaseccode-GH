@@ -20,6 +20,7 @@ public class SecurityUtil {
 
     private static final Pattern FILTER_PATTERN = Pattern.compile("^[a-zA-Z0-9_/\\.-]+$");
     private static final Pattern HOST_PATTERN = Pattern.compile("^[a-zA-Z0-9][a-zA-Z0-9.-]*(:[0-9]{1,5})?$");
+    private static final Pattern JDBC_TARGET_PATTERN = Pattern.compile("^[a-zA-Z0-9][a-zA-Z0-9.-]*(:[0-9]{1,5})?/[a-zA-Z0-9_.-]+$");
     private static final java.util.Set<String> ALLOWED_COMMANDS = new java.util.HashSet<>(
             java.util.Arrays.asList("whoami", "id", "date", "hostname", "uname", "pwd", "ls"));
     private static final Pattern BASE64_PATTERN = Pattern.compile("^[A-Za-z0-9+/]*={0,2}$");
@@ -95,6 +96,41 @@ public class SecurityUtil {
         } catch (URISyntaxException e) {
             return "";
         }
+    }
+
+
+    /**
+     * Check that an untrusted URL may be fetched server-side: it must be http/https and its
+     * host must resolve to a non-internal address (see {@link SSRFChecker#isInternalIpByUrl}).
+     * Callers must not follow redirects automatically (or must re-check each hop).
+     *
+     * @param url untrusted url
+     * @return true if the url is safe to request
+     */
+    public static boolean isSafeHttpUrl(String url) {
+        return url != null && isHttp(url) && checkSSRFWithoutRedirect(url);
+    }
+
+
+    /**
+     * Validate an untrusted JDBC URL of the form <code>jdbc:&lt;subprotocol&gt;://host[:port]/database</code>.
+     * Driver properties (query string, <code>;</code> or <code>=</code> suffixes) are rejected and the
+     * host must not resolve to an internal address.
+     *
+     * @param jdbcUrl     untrusted jdbc url
+     * @param subprotocol expected subprotocol, e.g. postgresql or db2
+     * @return true if the url is acceptable
+     */
+    public static boolean isSafeJdbcUrl(String jdbcUrl, String subprotocol) {
+        String prefix = "jdbc:" + subprotocol + "://";
+        if (jdbcUrl == null || !jdbcUrl.startsWith(prefix)) {
+            return false;
+        }
+        String rest = jdbcUrl.substring(prefix.length());
+        if (!JDBC_TARGET_PATTERN.matcher(rest).matches()) {
+            return false;
+        }
+        return isSafeHttpUrl("http://" + rest);
     }
 
 
