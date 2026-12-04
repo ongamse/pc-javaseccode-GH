@@ -5,6 +5,7 @@ import org.joychou.security.ssrf.SSRFChecker;
 import org.joychou.security.ssrf.SocketHook;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.web.util.HtmlUtils;
 
 import java.io.IOException;
 import java.io.UnsupportedEncodingException;
@@ -22,7 +23,35 @@ public class SecurityUtil {
     private static final java.util.Set<String> ALLOWED_COMMANDS = new java.util.HashSet<>(
             java.util.Arrays.asList("whoami", "id", "date", "hostname", "uname", "pwd", "ls"));
     private static final Pattern BASE64_PATTERN = Pattern.compile("^[A-Za-z0-9+/]*={0,2}$");
+    private static final Pattern JSONP_CALLBACK_PATTERN = Pattern.compile("^[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)*$");
     private static Logger logger = LoggerFactory.getLogger(SecurityUtil.class);
+
+
+    /**
+     * HTML-encode untrusted data before it is reflected in a response body.
+     *
+     * @param input untrusted string, may be null
+     * @return the encoded string, or null if input is null
+     */
+    public static String htmlEscape(String input) {
+        return input == null ? null : HtmlUtils.htmlEscape(input);
+    }
+
+
+    /**
+     * Check a JSONP callback name against a strict JavaScript identifier allowlist
+     * (identifiers optionally joined by dots, at most 64 characters).
+     *
+     * @param callback untrusted callback name
+     * @return the callback if valid, else null
+     */
+    public static String jsonpCallbackFilter(String callback) {
+        if (callback == null || callback.length() > 64
+                || !JSONP_CALLBACK_PATTERN.matcher(callback).matches()) {
+            return null;
+        }
+        return callback;
+    }
 
 
     /**

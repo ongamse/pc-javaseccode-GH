@@ -56,9 +56,9 @@ public class Rce {
             inBr.close();
             in.close();
         } catch (Exception e) {
-            return e.toString();
+            return SecurityUtil.htmlEscape(e.toString());
         }
-        return sb.toString();
+        return SecurityUtil.htmlEscape(sb.toString());
     }
 
 
