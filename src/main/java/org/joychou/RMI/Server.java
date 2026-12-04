@@ -17,6 +17,9 @@ public class Server implements Hello {
         try {
             Server obj = new Server();
             Hello stub = (Hello) UnicastRemoteObject.exportObject(obj, 0);
+            // JEP 290 registry filter: only RMI plumbing, String and Hello types may be deserialized.
+            System.setProperty("sun.rmi.registry.registryFilter",
+                    "java.lang.String;java.lang.reflect.Proxy;java.rmi.**;sun.rmi.**;org.joychou.RMI.*;!*");
             LocateRegistry.createRegistry(1099);
             Registry registry = LocateRegistry.getRegistry();
             registry.bind("Hello", stub);

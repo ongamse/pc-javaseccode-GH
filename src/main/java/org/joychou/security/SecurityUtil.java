@@ -18,6 +18,9 @@ import java.util.regex.Pattern;
 public class SecurityUtil {
 
     private static final Pattern FILTER_PATTERN = Pattern.compile("^[a-zA-Z0-9_/\\.-]+$");
+    private static final Pattern HOST_PATTERN = Pattern.compile("^[a-zA-Z0-9][a-zA-Z0-9.-]*(:[0-9]{1,5})?$");
+    private static final java.util.Set<String> ALLOWED_COMMANDS = new java.util.HashSet<>(
+            java.util.Arrays.asList("whoami", "id", "date", "hostname", "uname", "pwd", "ls"));
     private static final Pattern BASE64_PATTERN = Pattern.compile("^[A-Za-z0-9+/]*={0,2}$");
     private static Logger logger = LoggerFactory.getLogger(SecurityUtil.class);
 
@@ -223,6 +226,46 @@ public class SecurityUtil {
         }
 
         return input;
+    }
+
+
+    /**
+     * Parse an untrusted command line into an argv array that is safe to pass to
+     * {@link ProcessBuilder} (never through a shell). The executable must be one of
+     * the allowlisted read-only commands and every argument must match the strict
+     * filter pattern.
+     *
+     * @param cmd untrusted command line
+     * @return argv array, or null if the command or any argument is not allowed
+     */
+    public static String[] safeCommandArgv(String cmd) {
+        if (cmd == null || cmd.trim().isEmpty()) {
+            return null;
+        }
+        String[] argv = cmd.trim().split("\\s+");
+        if (!ALLOWED_COMMANDS.contains(argv[0])) {
+            return null;
+        }
+        for (int i = 1; i < argv.length; i++) {
+            if (!FILTER_PATTERN.matcher(argv[i]).matches()) {
+                return null;
+            }
+        }
+        return argv;
+    }
+
+
+    /**
+     * Validate an untrusted host[:port] value before it is used as a command argument.
+     *
+     * @param host host header value
+     * @return the host if it is a plain hostname or IPv4 address with optional port, else null
+     */
+    public static String hostFilter(String host) {
+        if (host == null || !HOST_PATTERN.matcher(host).matches()) {
+            return null;
+        }
+        return host;
     }
 
 
