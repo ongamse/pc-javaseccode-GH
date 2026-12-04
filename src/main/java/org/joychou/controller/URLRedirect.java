@@ -30,7 +30,11 @@ public class URLRedirect {
      */
     @GetMapping("/redirect")
     public String redirect(@RequestParam("url") String url) {
-        return "redirect:" + url;
+        String target = SecurityUtil.safeRedirectUrl(url);
+        if (target == null) {
+            return "redirect:/"; // invalid destination: fixed safe page
+        }
+        return "redirect:" + target;
     }
 
 
@@ -41,8 +45,13 @@ public class URLRedirect {
     @ResponseBody
     public static void setHeader(HttpServletRequest request, HttpServletResponse response) {
         String url = request.getParameter("url");
+        String target = SecurityUtil.safeRedirectUrl(url);
+        if (target == null) {
+            response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+            return;
+        }
         response.setStatus(HttpServletResponse.SC_MOVED_PERMANENTLY); // 301 redirect
-        response.setHeader("Location", SecurityUtil.sanitizeHeaderValue(url));
+        response.setHeader("Location", SecurityUtil.sanitizeHeaderValue(target));
     }
 
 
@@ -53,7 +62,12 @@ public class URLRedirect {
     @ResponseBody
     public static void sendRedirect(HttpServletRequest request, HttpServletResponse response) throws IOException {
         String url = request.getParameter("url");
-        response.sendRedirect(url); // 302 redirect
+        String target = SecurityUtil.safeRedirectUrl(url);
+        if (target == null) {
+            response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+            return;
+        }
+        response.sendRedirect(target); // 302 redirect
     }
 
 
