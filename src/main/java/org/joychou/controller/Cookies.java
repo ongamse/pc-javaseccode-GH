@@ -7,6 +7,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import javax.servlet.http.Cookie;
 import javax.servlet.http.HttpServletRequest;
 
+import org.joychou.security.SecurityUtil;
 import org.joychou.util.WebUtils;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -25,7 +26,7 @@ public class Cookies {
     @GetMapping(value = "/vuln01")
     public String vuln01(HttpServletRequest req) {
         String nick = WebUtils.getCookieValueByName(req, NICK); // key code
-        return "Cookie nick: " + nick;
+        return "Cookie nick: " + SecurityUtil.htmlEscape(nick);
     }
 
 
@@ -38,7 +39,7 @@ public class Cookies {
             nick = getCookie(req, NICK).getValue();  // key code
         }
 
-        return "Cookie nick: " + nick;
+        return "Cookie nick: " + SecurityUtil.htmlEscape(nick);
     }
 
 
@@ -54,7 +55,7 @@ public class Cookies {
                 }
             }
         }
-        return "Cookie nick: " + nick;
+        return "Cookie nick: " + SecurityUtil.htmlEscape(nick);
     }
 
 
@@ -69,19 +70,19 @@ public class Cookies {
                 }
             }
         }
-        return "Cookie nick: " + nick;
+        return "Cookie nick: " + SecurityUtil.htmlEscape(nick);
     }
 
 
     @GetMapping(value = "/vuln05")
     public String vuln05(@CookieValue("nick") String nick) {
-        return "Cookie nick: " + nick;
+        return "Cookie nick: " + SecurityUtil.htmlEscape(nick);
     }
 
 
     @GetMapping(value = "/vuln06")
     public String vuln06(@CookieValue(value = "nick") String nick) {
-        return "Cookie nick: " + nick;
+        return "Cookie nick: " + SecurityUtil.htmlEscape(nick);
     }
 
 }

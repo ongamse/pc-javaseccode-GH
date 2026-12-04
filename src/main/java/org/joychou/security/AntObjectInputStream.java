@@ -4,6 +4,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.*;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
 
 /**
  * RASP：Hook java/io/ObjectInputStream类的resolveClass方法
@@ -36,18 +39,39 @@ public class AntObjectInputStream extends ObjectInputStream {
         // Deserialize class name: org.joychou.security.AntObjectInputStream$MyObject
         logger.info("Deserialize class name: " + className);
 
-        String[] denyClasses = {"java.net.InetAddress",
-                                "org.apache.commons.collections.Transformer",
-                                "org.apache.commons.collections.functors"};
+        // Allowlist: only these classes may be deserialized (fail closed).
+        String elementName = className;
+        while (elementName.startsWith("[")) {
+            elementName = elementName.substring(1);
+        }
+        if (elementName.length() == 1) {
+            // primitive array element type (e.g. "[B")
+            return super.resolveClass(desc);
+        }
+        if (elementName.startsWith("L") && elementName.endsWith(";")) {
+            elementName = elementName.substring(1, elementName.length() - 1);
+        }
 
-        for (String denyClass : denyClasses) {
-            if (className.startsWith(denyClass)) {
-                throw new InvalidClassException("Unauthorized deserialization attempt", className);
-            }
+        if (!ALLOWED_CLASSES.contains(elementName)) {
+            throw new InvalidClassException("Unauthorized deserialization attempt", className);
         }
 
         return super.resolveClass(desc);
     }
+
+    private static final Set<String> ALLOWED_CLASSES = new HashSet<String>(Arrays.asList(
+            MyObject.class.getName(),
+            "java.lang.String",
+            "java.lang.Number",
+            "java.lang.Integer",
+            "java.lang.Long",
+            "java.lang.Short",
+            "java.lang.Byte",
+            "java.lang.Boolean",
+            "java.lang.Character",
+            "java.lang.Float",
+            "java.lang.Double"
+    ));
 
     public static void main(String args[]) throws Exception{
         // 定义myObj对象

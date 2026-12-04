@@ -45,9 +45,13 @@ public class OriginFilter implements Filter {
             return;
         }
 
-        response.setHeader("Access-Control-Allow-Origin", origin);
-        response.setHeader("Access-Control-Allow-Credentials", "true");
-        response.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTION");
+        // origin为空（同域请求）时不设置cors头；到这里origin已通过白名单校验。
+        if (origin != null) {
+            response.addHeader("Vary", "Origin");
+            response.setHeader("Access-Control-Allow-Origin", SecurityUtil.safeCorsOrigin(origin));
+            response.setHeader("Access-Control-Allow-Credentials", "true");
+            response.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTION");
+        }
 
         filterChain.doFilter(req, res);
     }

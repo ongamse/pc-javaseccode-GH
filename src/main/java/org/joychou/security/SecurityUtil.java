@@ -5,6 +5,7 @@ import org.joychou.security.ssrf.SSRFChecker;
 import org.joychou.security.ssrf.SocketHook;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.web.util.HtmlUtils;
 
 import java.io.IOException;
 import java.io.UnsupportedEncodingException;
@@ -18,7 +19,84 @@ import java.util.regex.Pattern;
 public class SecurityUtil {
 
     private static final Pattern FILTER_PATTERN = Pattern.compile("^[a-zA-Z0-9_/\\.-]+$");
-    private static Logger logger = LoggerFactory.getLogger(SecurityUtil.class);
+    private static final Pattern HOST_PATTERN = Pattern.compile("^[a-zA-Z0-9][a-zA-Z0-9.-]*(:[0-9]{1,5})?$");
+    private static final Pattern JDBC_TARGET_PATTERN = Pattern.compile("^[a-zA-Z0-9][a-zA-Z0-9.-]*(:[0-9]{1,5})?/[a-zA-Z0-9_.-]+$");
+    private static final java.util.Set<String> ALLOWED_COMMANDS = new java.util.HashSet<>(
+            java.util.Arrays.asList("whoami", "id", "date", "hostname", "uname", "pwd", "ls"));
+    private static final Pattern BASE64_PATTERN = Pattern.compile("^[A-Za-z0-9+/]*={0,2}$");
+    private static final Pattern JSONP_CALLBACK_PATTERN = Pattern.compile("^[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)*$");
+    private static final Pattern HEADER_CONTROL_CHARS = Pattern.compile("[\\u0000-\\u0008\\u000A-\\u001F\\u007F]");
+    private static Logger logger =LoggerFactory.getLogger(SecurityUtil.class);
+
+
+    /**
+     * HTML-encode untrusted data before it is reflected in a response body.
+     *
+     * @param input untrusted string, may be null
+     * @return the encoded string, or null if input is null
+     */
+    public static String htmlEscape(String input) {
+        return input == null ? null : HtmlUtils.htmlEscape(input);
+    }
+
+
+    /**
+     * Remove CR, LF and other control characters (tab is kept) from untrusted data before it is
+     * written to an HTTP response header, redirect Location or cookie value, preventing
+     * header injection / response splitting.
+     *
+     * @param value untrusted header value, may be null
+     * @return the sanitized value, or null if value is null
+     */
+    public static String sanitizeHeaderValue(String value) {
+        return value == null ? null : HEADER_CONTROL_CHARS.matcher(value).replaceAll("");
+    }
+
+
+    /**
+     * Return the request Origin only when it passes the project origin allowlist
+     * ({@link #checkURL(String)}); the result is safe to echo in Access-Control-Allow-Origin.
+     *
+     * @param origin untrusted Origin request header, may be null
+     * @return the allowlisted origin, or null if absent or not allowed (CORS headers must be omitted)
+     */
+    public static String safeCorsOrigin(String origin) {
+        String checked = checkURL(origin);
+        return checked == null ? null : sanitizeHeaderValue(checked);
+    }
+
+
+    /**
+     * Check a JSONP callback name against a strict JavaScript identifier allowlist
+     * (identifiers optionally joined by dots, at most 64 characters).
+     *
+     * @param callback untrusted callback name
+     * @return the callback if valid, else null
+     */
+    public static String jsonpCallbackFilter(String callback) {
+        if (callback == null || callback.length() > 64
+                || !JSONP_CALLBACK_PATTERN.matcher(callback).matches()) {
+            return null;
+        }
+        return callback;
+    }
+
+
+    /**
+     * Decode untrusted Base64 input after bounding its size and checking its alphabet.
+     *
+     * @param input     untrusted Base64 (standard alphabet) string
+     * @param maxLength maximum accepted length of the encoded string
+     * @return decoded bytes
+     * @throws IllegalArgumentException if the input is null, oversized or malformed
+     */
+    public static byte[] decodeBase64Bounded(String input, int maxLength) {
+        if (input == null || input.isEmpty() || input.length() > maxLength
+                || !BASE64_PATTERN.matcher(input).matches()) {
+            throw new IllegalArgumentException("Invalid Base64 input");
+        }
+        return java.util.Base64.getDecoder().decode(input);
+    }
 
 
     /**
@@ -45,6 +123,41 @@ public class SecurityUtil {
         } catch (URISyntaxException e) {
             return "";
         }
+    }
+
+
+    /**
+     * Check that an untrusted URL may be fetched server-side: it must be http/https and its
+     * host must resolve to a non-internal address (see {@link SSRFChecker#isInternalIpByUrl}).
+     * Callers must not follow redirects automatically (or must re-check each hop).
+     *
+     * @param url untrusted url
+     * @return true if the url is safe to request
+     */
+    public static boolean isSafeHttpUrl(String url) {
+        return url != null && isHttp(url) && checkSSRFWithoutRedirect(url);
+    }
+
+
+    /**
+     * Validate an untrusted JDBC URL of the form <code>jdbc:&lt;subprotocol&gt;://host[:port]/database</code>.
+     * Driver properties (query string, <code>;</code> or <code>=</code> suffixes) are rejected and the
+     * host must not resolve to an internal address.
+     *
+     * @param jdbcUrl     untrusted jdbc url
+     * @param subprotocol expected subprotocol, e.g. postgresql or db2
+     * @return true if the url is acceptable
+     */
+    public static boolean isSafeJdbcUrl(String jdbcUrl, String subprotocol) {
+        String prefix = "jdbc:" + subprotocol + "://";
+        if (jdbcUrl == null || !jdbcUrl.startsWith(prefix)) {
+            return false;
+        }
+        String rest = jdbcUrl.substring(prefix.length());
+        if (!JDBC_TARGET_PATTERN.matcher(rest).matches()) {
+            return false;
+        }
+        return isSafeHttpUrl("http://" + rest);
     }
 
 
@@ -96,6 +209,71 @@ public class SecurityUtil {
             return null;
         } catch (NullPointerException e) {
             logger.error(e.toString());
+            return null;
+        }
+    }
+
+
+    /**
+     * Validate an untrusted redirect destination. Only a same-site absolute path (single leading
+     * slash) or an http(s) URL whose host is allowed by {@link #checkURL(String)} is accepted.
+     * Backslashes, control characters, whitespace, user-info and scheme-relative (<code>//</code>)
+     * forms are rejected.
+     *
+     * @param url untrusted redirect destination
+     * @return the url if it is safe to redirect to, else null
+     */
+    public static String safeRedirectUrl(String url) {
+        URI uri = parseRedirectUri(url);
+        if (uri == null) {
+            return null;
+        }
+        if (url.startsWith("/")) {
+            return (!url.startsWith("//") && uri.getScheme() == null && uri.getAuthority() == null) ? url : null;
+        }
+        if (uri.getUserInfo() != null || uri.getHost() == null || checkURL(url) == null) {
+            return null;
+        }
+        return url;
+    }
+
+
+    /**
+     * Validate an untrusted absolute http(s) redirect destination against an exact host allowlist
+     * (the host is parsed with {@link java.net.URI} and compared with equals, case-insensitively).
+     *
+     * @param url          untrusted redirect destination
+     * @param allowedHosts exact host names that may be redirected to
+     * @return the url if it is safe to redirect to, else null
+     */
+    public static String safeRedirectUrl(String url, java.util.Collection<String> allowedHosts) {
+        URI uri = parseRedirectUri(url);
+        if (uri == null || !isHttp(url) || uri.getUserInfo() != null || uri.getHost() == null) {
+            return null;
+        }
+        String host = uri.getHost().toLowerCase();
+        for (String allowed : allowedHosts) {
+            if (host.equals(allowed.toLowerCase())) {
+                return url;
+            }
+        }
+        return null;
+    }
+
+
+    private static URI parseRedirectUri(String url) {
+        if (url == null || url.isEmpty() || url.length() > 2048) {
+            return null;
+        }
+        for (int i = 0; i < url.length(); i++) {
+            char c = url.charAt(i);
+            if (c <= 0x20 || c == 0x7F || c == '\\') {
+                return null;
+            }
+        }
+        try {
+            return new URI(url);
+        } catch (URISyntaxException e) {
             return null;
         }
     }
@@ -205,6 +383,46 @@ public class SecurityUtil {
         }
 
         return input;
+    }
+
+
+    /**
+     * Parse an untrusted command line into an argv array that is safe to pass to
+     * {@link ProcessBuilder} (never through a shell). The executable must be one of
+     * the allowlisted read-only commands and every argument must match the strict
+     * filter pattern.
+     *
+     * @param cmd untrusted command line
+     * @return argv array, or null if the command or any argument is not allowed
+     */
+    public static String[] safeCommandArgv(String cmd) {
+        if (cmd == null || cmd.trim().isEmpty()) {
+            return null;
+        }
+        String[] argv = cmd.trim().split("\\s+");
+        if (!ALLOWED_COMMANDS.contains(argv[0])) {
+            return null;
+        }
+        for (int i = 1; i < argv.length; i++) {
+            if (!FILTER_PATTERN.matcher(argv[i]).matches()) {
+                return null;
+            }
+        }
+        return argv;
+    }
+
+
+    /**
+     * Validate an untrusted host[:port] value before it is used as a command argument.
+     *
+     * @param host host header value
+     * @return the host if it is a plain hostname or IPv4 address with optional port, else null
+     */
+    public static String hostFilter(String host) {
+        if (host == null || !HOST_PATTERN.matcher(host).matches()) {
+            return null;
+        }
+        return host;
     }
 
 
