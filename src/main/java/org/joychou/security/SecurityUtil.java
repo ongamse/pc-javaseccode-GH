@@ -12,6 +12,8 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URLDecoder;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 
@@ -205,6 +207,34 @@ public class SecurityUtil {
         }
 
         return input;
+    }
+
+
+    private static final Map<String, String[]> ALLOWED_COMMANDS = new HashMap<String, String[]>();
+
+    static {
+        ALLOWED_COMMANDS.put("whoami", new String[]{"whoami"});
+        ALLOWED_COMMANDS.put("id", new String[]{"id"});
+        ALLOWED_COMMANDS.put("date", new String[]{"date"});
+        ALLOWED_COMMANDS.put("hostname", new String[]{"hostname"});
+        ALLOWED_COMMANDS.put("pwd", new String[]{"pwd"});
+        ALLOWED_COMMANDS.put("uname", new String[]{"uname"});
+        ALLOWED_COMMANDS.put("uname -a", new String[]{"uname", "-a"});
+    }
+
+    /**
+     * Resolve a user supplied command to a fixed argv by exact match against an allowlist.
+     * The result must be run without a shell (ProcessBuilder / Runtime.exec(String[])).
+     *
+     * @param cmd user supplied command
+     * @return argv of the allowlisted command, or null if the command is not allowed
+     */
+    public static String[] allowedCommand(String cmd) {
+        if (cmd == null) {
+            return null;
+        }
+        String[] argv = ALLOWED_COMMANDS.get(cmd.trim());
+        return argv == null ? null : argv.clone();
     }
 
 
