@@ -40,6 +40,28 @@ public class SecurityUtil {
 
 
     /**
+     * Fail-closed check for request-derived values placed into a response header or cookie value.
+     * Rejects CR, LF and every other control character (horizontal tab is allowed) to prevent
+     * HTTP header injection / response splitting.
+     *
+     * @param value request-derived header or cookie value
+     * @return true when the value is null or contains no control characters, false otherwise
+     */
+    public static boolean isSafeHeaderValue(String value) {
+        if (value == null) {
+            return true;
+        }
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            if ((ch < 0x20 && ch != '\t') || ch == 0x7f) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+
+    /**
      * Determine if the URL starts with HTTP.
      *
      * @param url url

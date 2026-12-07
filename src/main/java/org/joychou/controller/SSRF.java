@@ -121,6 +121,12 @@ public class SSRF {
         OutputStream outputStream = null;
         try {
             String downLoadImgFileName = WebUtils.getNameWithoutExtension(url) + "." + WebUtils.getFileExtension(url);
+            // reject CR/LF and other control characters before they reach the response header
+            if (!SecurityUtil.isSafeHeaderValue(downLoadImgFileName)) {
+                logger.error("Illegal file name (header injection check failed)");
+                response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+                return;
+            }
             // download
             response.setHeader("content-disposition", "attachment;fileName=" + downLoadImgFileName);
 
