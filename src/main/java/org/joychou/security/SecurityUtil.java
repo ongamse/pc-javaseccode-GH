@@ -226,6 +226,36 @@ public class SecurityUtil {
     }
 
 
+    private static final java.util.Set<String> SAFE_COMMANDS = new java.util.HashSet<>(
+            java.util.Arrays.asList("whoami", "id", "date", "uname", "hostname", "pwd", "uptime", "ls"));
+    private static final int MAX_COMMAND_ARGS = 8;
+
+    /**
+     * Split an untrusted command line into an argv array for a no-shell exec
+     * (Runtime.exec(String[]) / ProcessBuilder). Only allowlisted executables are accepted and
+     * every argument must match <code>[a-zA-Z0-9_/.-]+</code>, must not be an absolute path
+     * and must not contain <code>..</code>.
+     *
+     * @param cmd untrusted command line
+     * @return argv, or null when the command is not allowed
+     */
+    public static String[] safeCommandArgv(String cmd) {
+        if (cmd == null) {
+            return null;
+        }
+        String[] argv = cmd.trim().split("\\s+");
+        if (argv.length > MAX_COMMAND_ARGS || !SAFE_COMMANDS.contains(argv[0])) {
+            return null;
+        }
+        for (int i = 1; i < argv.length; i++) {
+            if (!FILTER_PATTERN.matcher(argv[i]).matches() || argv[i].contains("..") || argv[i].startsWith("/")) {
+                return null;
+            }
+        }
+        return argv;
+    }
+
+
     /**
      * 过滤mybatis中order by不能用#的情况。
      * 严格限制用户输入只能包含<code>a-zA-Z0-9_-.</code>字符。
