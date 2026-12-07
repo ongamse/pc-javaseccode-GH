@@ -32,14 +32,13 @@ public class IPForge {
     @RequestMapping("/proxy")
     @ResponseBody
     public static String proxy(HttpServletRequest request) {
-        String ip = request.getHeader("X-Real-IP");
-        if (StringUtils.isNotBlank(ip)) {
-            return WebUtils.escapeHtml(ip);
-        } else {
-            String remoteAddr = request.getRemoteAddr();
-            if (StringUtils.isNotBlank(remoteAddr)) {
-                return WebUtils.escapeHtml(remoteAddr);
-            }
+        // Do not trust client-supplied headers such as X-Real-IP / X-Forwarded-For.
+        // Behind a trusted reverse proxy, configure the container to resolve the
+        // client address (server.forward-headers-strategy / RemoteIpValve) so that
+        // getRemoteAddr() already reflects the real client.
+        String remoteAddr = request.getRemoteAddr();
+        if (StringUtils.isNotBlank(remoteAddr)) {
+            return WebUtils.escapeHtml(remoteAddr);
         }
         return "";
     }
