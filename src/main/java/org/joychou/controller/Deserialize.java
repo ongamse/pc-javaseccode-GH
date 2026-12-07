@@ -1,7 +1,7 @@
 package org.joychou.controller;
 
 import org.joychou.config.Constants;
-import org.joychou.security.AntObjectInputStream;
+import org.joychou.security.AllowlistObjectInputStream;
 import org.joychou.security.SecurityUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -48,7 +48,8 @@ public class Deserialize {
         byte[] decoded = SecurityUtil.decodeBase64Bounded(rememberMe, MAX_REMEMBER_ME_LEN);
 
         ByteArrayInputStream bytes = new ByteArrayInputStream(decoded);
-        ObjectInputStream in = new ObjectInputStream(bytes);
+        // Allowlist of classes only; anything else raises InvalidClassException.
+        ObjectInputStream in = new AllowlistObjectInputStream(bytes);
         in.readObject();
         in.close();
 
@@ -75,7 +76,7 @@ public class Deserialize {
         ByteArrayInputStream bytes = new ByteArrayInputStream(decoded);
 
         try {
-            AntObjectInputStream in = new AntObjectInputStream(bytes);  // throw InvalidClassException
+            AllowlistObjectInputStream in = new AllowlistObjectInputStream(bytes);  // throw InvalidClassException
             in.readObject();
             in.close();
         } catch (InvalidClassException e) {
