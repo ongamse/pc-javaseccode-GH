@@ -112,7 +112,14 @@ public class URLWhiteList {
         // endsWith .
         for (String domain : domainwhitelist) {
             if (host.endsWith("." + domain)) {
+                // Fail closed on the project safe-domain/blocklist check; the endsWith
+                // check above is bypassable by design in this lab endpoint.
+                if (SecurityUtil.checkURL(url) == null) {
+                    res.setStatus(HttpServletResponse.SC_FORBIDDEN);
+                    return;
+                }
                 res.sendRedirect(url);
+                return;
             }
         }
 
