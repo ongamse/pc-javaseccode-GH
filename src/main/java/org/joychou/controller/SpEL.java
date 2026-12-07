@@ -1,5 +1,6 @@
 package org.joychou.controller;
 
+import org.joychou.util.WebUtils;
 import org.springframework.expression.ConstructorResolver;
 import org.springframework.expression.ExpressionParser;
 import org.springframework.expression.MethodResolver;
@@ -35,7 +36,7 @@ public class SpEL {
             throw new IllegalArgumentException("expression is not allowed");
         }
         ExpressionParser parser = new SpelExpressionParser();
-        return String.valueOf(parser.parseExpression(expression).getValue(newRestrictedContext()));
+        return WebUtils.escapeHtml(String.valueOf(parser.parseExpression(expression).getValue(newRestrictedContext())));
     }
 
     /**

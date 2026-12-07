@@ -267,11 +267,11 @@ public class XXE {
                     buf.append(String.format("%s: %s\n", node.getNodeName(), node.getTextContent()));
                 }
             }
-            return buf.toString();
+            return WebUtils.escapeHtml(buf.toString());
         } catch (Exception e) {
             e.printStackTrace();
             logger.error(e.toString());
-            return e.toString();
+            return WebUtils.escapeHtml(e.toString());
         }
     }
 
@@ -441,7 +441,7 @@ public class XXE {
         HttpEntity<String> post(@RequestBody UserPayload user) {
             try {
                 logger.info(user.toString());
-                return ResponseEntity.ok(String.format("hello, %s!", user.getUserName()));
+                return ResponseEntity.ok(String.format("hello, %s!", WebUtils.escapeHtml(user.getUserName())));
             }catch (Exception e){
                 e.printStackTrace();
                 return ResponseEntity.ok("error");

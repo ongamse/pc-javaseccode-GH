@@ -3,6 +3,7 @@ package org.joychou.util;
 import javax.servlet.http.Cookie;
 import javax.servlet.http.HttpServletRequest;
 import java.io.*;
+import java.util.regex.Pattern;
 
 import com.google.common.base.Preconditions;
 import org.springframework.web.util.HtmlUtils;
@@ -27,8 +28,29 @@ public class WebUtils {
     }
 
 
+    // A JSONP callback must be a plain (dotted) JavaScript identifier, e.g. foo, _cb, jQuery.cb1.
+    private static final Pattern JSONP_CALLBACK = Pattern.compile("^[a-zA-Z_$][a-zA-Z0-9_$]*(\\.[a-zA-Z_$][a-zA-Z0-9_$]*)*$");
+
+    /**
+     * HTML-encode untrusted data (&amp; &lt; &gt; &quot; &#39;) before it is written into an HTML response.
+     * Null stays null so the output of existing endpoints is unchanged for missing values.
+     */
+    public static String escapeHtml(String input) {
+        return input == null ? null : HtmlUtils.htmlEscape(input, "UTF-8");
+    }
+
+    public static boolean isValidJsonpCallback(String callback) {
+        return callback != null && callback.length() <= 128 && JSONP_CALLBACK.matcher(callback).matches();
+    }
+
+    /**
+     * @return callback(json), or an error message when the callback is not a valid identifier.
+     */
     public static String json2Jsonp(String callback, String jsonStr) {
-        return HtmlUtils.htmlEscape(callback) + "(" + jsonStr + ")";
+        if (!isValidJsonpCallback(callback)) {
+            return "error";
+        }
+        return callback + "(" + jsonStr + ")";
     }
 
 

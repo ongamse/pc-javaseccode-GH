@@ -1,5 +1,6 @@
 package org.joychou.controller;
 
+import org.joychou.util.WebUtils;
 import groovy.lang.GroovyShell;
 import lombok.extern.slf4j.Slf4j;
 import org.joychou.security.SecurityUtil;
@@ -62,9 +63,9 @@ public class Rce {
             inBr.close();
             in.close();
         } catch (Exception e) {
-            return e.toString();
+            return WebUtils.escapeHtml(e.toString());
         }
-        return sb.toString();
+        return WebUtils.escapeHtml(sb.toString());
     }
 
 
@@ -93,10 +94,10 @@ public class Rce {
                 sb.append(tmpStr);
             }
         } catch (Exception e) {
-            return e.toString();
+            return WebUtils.escapeHtml(e.toString());
         }
 
-        return sb.toString();
+        return WebUtils.escapeHtml(sb.toString());
     }
 
 
