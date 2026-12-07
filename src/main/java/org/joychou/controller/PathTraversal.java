@@ -11,6 +11,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 
 @RestController
@@ -40,9 +41,21 @@ public class PathTraversal {
         logger.info("Working directory: " + System.getProperty("user.dir"));
         logger.info("File path: " + imgFile);
 
-        File f = new File(imgFile);
+        if (imgFile == null || imgFile.indexOf('\0') != -1) {
+            return "Bad boy. Illegal file path.";
+        }
+
+        // Canonicalize (resolves "..", symlinks) and confine reads to the working directory.
+        Path baseDir = Paths.get(System.getProperty("user.dir")).toRealPath();
+        Path target = baseDir.resolve(imgFile).normalize();
+        File f = target.toFile();
         if (f.exists() && !f.isDirectory()) {
-            byte[] data = Files.readAllBytes(Paths.get(imgFile));
+            Path realTarget = target.toRealPath();
+            if (!realTarget.startsWith(baseDir)) {
+                logger.info("Illegal file path: " + imgFile);
+                return "Bad boy. Illegal file path.";
+            }
+            byte[] data = Files.readAllBytes(realTarget);
             return new String(Base64.encodeBase64(data));
         } else {
             return "File doesn't exist or is not a file.";

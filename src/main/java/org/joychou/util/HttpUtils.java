@@ -5,6 +5,8 @@ import org.apache.commons.httpclient.HttpClient;
 import org.apache.commons.httpclient.methods.GetMethod;
 import org.apache.commons.io.IOUtils;
 import org.apache.http.HttpResponse;
+import org.apache.http.client.config.RequestConfig;
+import org.apache.http.client.fluent.Executor;
 import org.apache.http.client.fluent.Request;
 import org.apache.http.client.methods.HttpGet;
 import org.apache.http.impl.client.CloseableHttpClient;
@@ -12,6 +14,7 @@ import org.apache.http.impl.client.HttpClients;
 import org.apache.http.impl.nio.client.CloseableHttpAsyncClient;
 import org.apache.http.impl.nio.client.HttpAsyncClients;
 import org.apache.http.util.EntityUtils;
+import org.joychou.security.SecurityUtil;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.slf4j.Logger;
@@ -35,10 +38,29 @@ public class HttpUtils {
 
     private final static Logger logger = LoggerFactory.getLogger(HttpUtils.class);
 
+    private static final String ILLEGAL_URL = "[-] SSRF check failed";
+
+    /**
+     * Destination check done before every outbound request: http/https only and the host must
+     * resolve to public addresses only. Redirects are disabled on every client below so the
+     * checked destination is the one that is requested.
+     */
+    private static boolean isSafeUrl(String url) {
+        if (!SecurityUtil.checkSSRFPublicHttp(url)) {
+            logger.error("Illegal url (SSRF check failed)");
+            return false;
+        }
+        return true;
+    }
+
     public static String commonHttpClient(String url) {
 
+        if (!isSafeUrl(url)) {
+            return ILLEGAL_URL;
+        }
         HttpClient client = new HttpClient();
         GetMethod method = new GetMethod(url);
+        method.setFollowRedirects(false);
 
         try {
             client.executeMethod(method); // send request
@@ -55,8 +77,12 @@ public class HttpUtils {
 
 
     public static String request(String url) {
+        if (!isSafeUrl(url)) {
+            return ILLEGAL_URL;
+        }
         try {
-            return Request.Get(url).execute().returnContent().toString();
+            Executor executor = Executor.newInstance(HttpClients.custom().disableRedirectHandling().build());
+            return executor.execute(Request.Get(url)).returnContent().toString();
         } catch (Exception e) {
             return e.getMessage();
         }
@@ -67,12 +93,16 @@ public class HttpUtils {
 
         StringBuilder result = new StringBuilder();
 
+        if (!isSafeUrl(url)) {
+            return ILLEGAL_URL;
+        }
+
         try {
 
             CloseableHttpClient client = HttpClients.createDefault();
             HttpGet httpGet = new HttpGet(url);
             // set redirect enable false
-            // httpGet.setConfig(RequestConfig.custom().setRedirectsEnabled(false).build());
+            httpGet.setConfig(RequestConfig.custom().setRedirectsEnabled(false).build());
             HttpResponse httpResponse = client.execute(httpGet); // send request
             BufferedReader rd = new BufferedReader(new InputStreamReader(httpResponse.getEntity().getContent()));
 
@@ -90,9 +120,13 @@ public class HttpUtils {
 
 
     public static String URLConnection(String url) {
+        if (!isSafeUrl(url)) {
+            return ILLEGAL_URL;
+        }
         try {
             URL u = new URL(url);
-            URLConnection urlConnection = u.openConnection();
+            HttpURLConnection urlConnection = (HttpURLConnection) u.openConnection();
+            urlConnection.setInstanceFollowRedirects(false);
             BufferedReader in = new BufferedReader(new InputStreamReader(urlConnection.getInputStream())); //send request
             String inputLine;
             StringBuilder html = new StringBuilder();
@@ -114,11 +148,14 @@ public class HttpUtils {
      * UserAgent is Java/1.8.0_102.
      */
     public static String HttpURLConnection(String url) {
+        if (!isSafeUrl(url)) {
+            return ILLEGAL_URL;
+        }
         try {
             URL u = new URL(url);
             URLConnection urlConnection = u.openConnection();
             HttpURLConnection conn = (HttpURLConnection) urlConnection;
-//             conn.setInstanceFollowRedirects(false);
+            conn.setInstanceFollowRedirects(false);
 //             Many HttpURLConnection methods can send http request, such as getResponseCode, getHeaderField
             InputStream is = conn.getInputStream();  // send request
             BufferedReader in = new BufferedReader(new InputStreamReader(is));
@@ -143,9 +180,12 @@ public class HttpUtils {
      * @param url http request url
      */
     public static String Jsoup(String url) {
+        if (!isSafeUrl(url)) {
+            return ILLEGAL_URL;
+        }
         try {
             Document doc = Jsoup.connect(url)
-//                    .followRedirects(false)
+                    .followRedirects(false)
                     .timeout(3000)
                     .cookie("name", "joychou") // request cookies
                     .execute().parse();
@@ -162,8 +202,12 @@ public class HttpUtils {
      * UserAgent is <code>okhttp/2.5.0</code>.
      */
     public static String okhttp(String url) throws IOException {
+        if (!isSafeUrl(url)) {
+            return ILLEGAL_URL;
+        }
         OkHttpClient client = new OkHttpClient();
-//         client.setFollowRedirects(false);
+        client.setFollowRedirects(false);
+        client.setFollowSslRedirects(false);
         com.squareup.okhttp.Request ok_http = new com.squareup.okhttp.Request.Builder().url(url).build();
         return client.newCall(ok_http).execute().body().string();
     }
@@ -179,7 +223,20 @@ public class HttpUtils {
     public static void imageIO(String url) {
         try {
             URL u = new URL(url);
-            ImageIO.read(u); // send request
+            // Only remote http(s) pictures: reject file:, jar:, etc. which would read local paths
+            String protocol = u.getProtocol();
+            if (!"http".equalsIgnoreCase(protocol) && !"https".equalsIgnoreCase(protocol)) {
+                logger.error("Illegal url protocol: " + protocol);
+                return;
+            }
+            if (!isSafeUrl(url)) {
+                return;
+            }
+            HttpURLConnection conn = (HttpURLConnection) u.openConnection();
+            conn.setInstanceFollowRedirects(false);
+            try (InputStream is = conn.getInputStream()) {
+                ImageIO.read(is); // send request
+            }
         } catch (IOException e) {
             logger.error(e.getMessage());
         }
@@ -194,8 +251,13 @@ public class HttpUtils {
      * @param url http request url
      */
     public static void IOUtils(String url) {
+        if (!isSafeUrl(url)) {
+            return;
+        }
         try {
-            IOUtils.toByteArray(URI.create(url));
+            HttpURLConnection conn = (HttpURLConnection) URI.create(url).toURL().openConnection();
+            conn.setInstanceFollowRedirects(false);
+            IOUtils.toByteArray(conn);
         } catch (IOException e) {
             logger.error(e.getMessage());
         }
@@ -203,7 +265,12 @@ public class HttpUtils {
 
 
     public static String HttpAsyncClients(String url) {
-        CloseableHttpAsyncClient httpclient = HttpAsyncClients.createDefault();
+        if (!isSafeUrl(url)) {
+            return ILLEGAL_URL;
+        }
+        CloseableHttpAsyncClient httpclient = HttpAsyncClients.custom()
+                .setDefaultRequestConfig(RequestConfig.custom().setRedirectsEnabled(false).build())
+                .build();
         try {
             httpclient.start();
             final HttpGet request = new HttpGet(url);

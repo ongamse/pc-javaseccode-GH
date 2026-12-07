@@ -20,6 +20,46 @@ public class SecurityUtil {
     private static final Pattern FILTER_PATTERN = Pattern.compile("^[a-zA-Z0-9_/\\.-]+$");
     private static Logger logger = LoggerFactory.getLogger(SecurityUtil.class);
 
+    private static final Pattern BASE64_PATTERN = Pattern.compile("^[A-Za-z0-9+/]*={0,2}$");
+
+    /**
+     * Strictly decode untrusted standard Base64 input: reject null, over-long input and
+     * characters outside the Base64 alphabet before handing it to the decoder.
+     *
+     * @param input     untrusted Base64 string
+     * @param maxLength maximum accepted length of the encoded string
+     * @return decoded bytes
+     * @throws IllegalArgumentException if the input is null, too long or not valid Base64
+     */
+    public static byte[] decodeBase64Bounded(String input, int maxLength) {
+        if (input == null || input.length() > maxLength || !BASE64_PATTERN.matcher(input).matches()) {
+            throw new IllegalArgumentException("Illegal base64 input");
+        }
+        return java.util.Base64.getDecoder().decode(input);
+    }
+
+
+    /**
+     * Fail-closed check for request-derived values placed into a response header or cookie value.
+     * Rejects CR, LF and every other control character (horizontal tab is allowed) to prevent
+     * HTTP header injection / response splitting.
+     *
+     * @param value request-derived header or cookie value
+     * @return true when the value is null or contains no control characters, false otherwise
+     */
+    public static boolean isSafeHeaderValue(String value) {
+        if (value == null) {
+            return true;
+        }
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            if ((ch < 0x20 && ch != '\t') || ch == 0x7f) {
+                return false;
+            }
+        }
+        return true;
+    }
+
 
     /**
      * Determine if the URL starts with HTTP.
@@ -150,6 +190,44 @@ public class SecurityUtil {
     }
 
     /**
+     * Fail-closed check for outbound http(s) urls: http/https only and public destination addresses only.
+     * Redirects must be disabled by the caller.
+     *
+     * @param url The url that needs to check.
+     * @return Safe url returns true. Dangerous url returns false.
+     */
+    public static boolean checkSSRFPublicHttp(String url) {
+        return SSRFChecker.isSafePublicHttpUrl(url);
+    }
+
+
+    private static final Pattern JDBC_URL_PATTERN = Pattern.compile(
+            "^jdbc:(postgresql|db2)://([A-Za-z0-9._-]+|\\[[0-9A-Fa-f:.]+\\])(:[0-9]{1,5})?/[A-Za-z0-9_.-]+$");
+
+    /**
+     * Check a jdbc url built from untrusted input. Only <code>jdbc:postgresql://host[:port]/db</code> and
+     * <code>jdbc:db2://host[:port]/db</code> are accepted. Connection properties (query string, ';' or ':'
+     * properties, user info, multiple hosts) are rejected because they can load arbitrary classes / JNDI /
+     * files. The host must resolve to public addresses only.
+     *
+     * @param jdbcUrl  the jdbc url
+     * @param protocol expected sub protocol, postgresql or db2
+     * @return Safe jdbc url returns true. Dangerous url returns false.
+     */
+    public static boolean checkJdbcUrl(String jdbcUrl, String protocol) {
+        if (jdbcUrl == null || jdbcUrl.length() > 512) {
+            return false;
+        }
+        java.util.regex.Matcher m = JDBC_URL_PATTERN.matcher(jdbcUrl);
+        if (!m.matches() || !m.group(1).equals(protocol)) {
+            return false;
+        }
+        String port = m.group(3) == null ? "" : m.group(3);
+        return SSRFChecker.isSafePublicHttpUrl("http://" + m.group(2) + port + "/");
+    }
+
+
+    /**
      * Check ssrf by hook socket. Start socket hook.
      *
      * @author liergou @ 2020-04-04 02:15
@@ -205,6 +283,36 @@ public class SecurityUtil {
         }
 
         return input;
+    }
+
+
+    private static final java.util.Set<String> SAFE_COMMANDS = new java.util.HashSet<>(
+            java.util.Arrays.asList("whoami", "id", "date", "uname", "hostname", "pwd", "uptime", "ls"));
+    private static final int MAX_COMMAND_ARGS = 8;
+
+    /**
+     * Split an untrusted command line into an argv array for a no-shell exec
+     * (Runtime.exec(String[]) / ProcessBuilder). Only allowlisted executables are accepted and
+     * every argument must match <code>[a-zA-Z0-9_/.-]+</code>, must not be an absolute path
+     * and must not contain <code>..</code>.
+     *
+     * @param cmd untrusted command line
+     * @return argv, or null when the command is not allowed
+     */
+    public static String[] safeCommandArgv(String cmd) {
+        if (cmd == null) {
+            return null;
+        }
+        String[] argv = cmd.trim().split("\\s+");
+        if (argv.length > MAX_COMMAND_ARGS || !SAFE_COMMANDS.contains(argv[0])) {
+            return null;
+        }
+        for (int i = 1; i < argv.length; i++) {
+            if (!FILTER_PATTERN.matcher(argv[i]).matches() || argv[i].contains("..") || argv[i].startsWith("/")) {
+                return null;
+            }
+        }
+        return argv;
     }
 
 

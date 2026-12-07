@@ -1,6 +1,7 @@
 package org.joychou.controller;
 
 
+import org.joychou.util.WebUtils;
 import org.joychou.security.SecurityUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -111,7 +112,14 @@ public class URLWhiteList {
         // endsWith .
         for (String domain : domainwhitelist) {
             if (host.endsWith("." + domain)) {
+                // Fail closed on the project safe-domain/blocklist check; the endsWith
+                // check above is bypassable by design in this lab endpoint.
+                if (SecurityUtil.checkURL(url) == null) {
+                    res.setStatus(HttpServletResponse.SC_FORBIDDEN);
+                    return;
+                }
                 res.sendRedirect(url);
+                return;
             }
         }
 
@@ -135,9 +143,9 @@ public class URLWhiteList {
 
         for (String whiteHost: whiteDomainlists){
             if (whiteHost.startsWith(".") && host.endsWith(whiteHost)) {
-                return url;
+                return WebUtils.escapeHtml(url);
             } else if (!whiteHost.startsWith(".") && host.equals(whiteHost)) {
-                return url;
+                return WebUtils.escapeHtml(url);
             }
         }
 

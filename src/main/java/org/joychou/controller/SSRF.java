@@ -98,9 +98,9 @@ public class SSRF {
     public String request(@RequestParam String url) {
         try {
             SecurityUtil.startSSRFHook();
-            return HttpUtils.request(url);
+            return WebUtils.escapeHtml(HttpUtils.request(url));
         } catch (SSRFException | IOException e) {
-            return e.getMessage();
+            return WebUtils.escapeHtml(e.getMessage());
         } finally {
             SecurityUtil.stopSSRFHook();
         }
@@ -121,13 +121,25 @@ public class SSRF {
         OutputStream outputStream = null;
         try {
             String downLoadImgFileName = WebUtils.getNameWithoutExtension(url) + "." + WebUtils.getFileExtension(url);
+            // reject CR/LF and other control characters before they reach the response header
+            if (!SecurityUtil.isSafeHeaderValue(downLoadImgFileName)) {
+                logger.error("Illegal file name (header injection check failed)");
+                response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+                return;
+            }
             // download
             response.setHeader("content-disposition", "attachment;fileName=" + downLoadImgFileName);
 
+            if (!SecurityUtil.checkSSRFPublicHttp(url)) {
+                logger.error("Illegal url (SSRF check failed)");
+                return;
+            }
             URL u = new URL(url);
             int length;
             byte[] bytes = new byte[1024];
-            inputStream = u.openStream(); // send request
+            HttpURLConnection conn = (HttpURLConnection) u.openConnection();
+            conn.setInstanceFollowRedirects(false);
+            inputStream = conn.getInputStream(); // send request
             outputStream = response.getOutputStream();
             while ((length = inputStream.read(bytes)) > 0) {
                 outputStream.write(bytes, 0, length);

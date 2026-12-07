@@ -1,5 +1,6 @@
 package org.joychou.controller;
 
+import org.joychou.util.WebUtils;
 import com.fasterxml.uuid.Generators;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -17,6 +18,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 import org.joychou.security.SecurityUtil;
 
@@ -33,6 +35,7 @@ public class FileUpload {
     // Save the uploaded file to this folder
     private static final String UPLOADED_FOLDER = "/tmp/";
     private final Logger logger = LoggerFactory.getLogger(this.getClass());
+    private static final Pattern SUFFIX_PATTERN = Pattern.compile("^\\.[A-Za-z0-9]+$");
     private static String randomFilePath = "";
 
     // uplaod any file
@@ -59,12 +62,15 @@ public class FileUpload {
         try {
             // Get the file and save it somewhere
             byte[] bytes = file.getBytes();
-            Path path = Paths.get(UPLOADED_FOLDER + file.getOriginalFilename());
+            Path path = resolveUploadPath(file.getOriginalFilename());
             Files.write(path, bytes);
 
             redirectAttributes.addFlashAttribute("message",
-                    "You successfully uploaded '" + UPLOADED_FOLDER + file.getOriginalFilename() + "'");
+                    "You successfully uploaded '" + path + "'");
 
+        } catch (IllegalArgumentException e) {
+            redirectAttributes.addFlashAttribute("message", "upload failed");
+            logger.error("Illegal upload file name");
         } catch (IOException e) {
             redirectAttributes.addFlashAttribute("message", "upload failed");
             logger.error(e.toString());
@@ -89,8 +95,16 @@ public class FileUpload {
         String fileName = multifile.getOriginalFilename();
         String Suffix = fileName.substring(fileName.lastIndexOf(".")); // 获取文件后缀名
         String mimeType = multifile.getContentType(); // 获取MIME类型
-        String filePath = UPLOADED_FOLDER + fileName;
-        File excelFile = convert(multifile);
+        Path safePath;
+        File excelFile;
+        try {
+            safePath = resolveUploadPath(fileName);
+            excelFile = convert(multifile);
+        } catch (IllegalArgumentException e) {
+            logger.error("[-] Illegal upload file name");
+            return "Upload failed. Illeagl picture.";
+        }
+        String filePath = safePath.toString();
 
 
         // 判断文件后缀名是否在白名单内  校验1
@@ -141,8 +155,7 @@ public class FileUpload {
         try {
             // Get the file and save it somewhere
             byte[] bytes = multifile.getBytes();
-            Path path = Paths.get(UPLOADED_FOLDER + multifile.getOriginalFilename());
-            Files.write(path, bytes);
+            Files.write(safePath, bytes);
         } catch (IOException e) {
             logger.error(e.toString());
             deleteFile(filePath);
@@ -151,7 +164,32 @@ public class FileUpload {
 
         logger.info("[+] Safe file. Suffix: {}, MIME: {}", Suffix, mimeType);
         logger.info("[+] Successfully uploaded {}", filePath);
-        return String.format("You successfully uploaded '%s'", filePath);
+        return String.format("You successfully uploaded '%s'", WebUtils.escapeHtml(filePath));
+    }
+
+    /**
+     * Resolve an uploaded file name to a path directly inside UPLOADED_FOLDER.
+     * Directory components are stripped; empty, "." and ".." names and NUL bytes are rejected.
+     *
+     * @param originalFilename client supplied file name
+     * @return normalized absolute path whose parent is UPLOADED_FOLDER
+     * @throws IllegalArgumentException if the name is not a plain file name
+     */
+    private static Path resolveUploadPath(String originalFilename) {
+        if (originalFilename == null || originalFilename.indexOf('\0') != -1) {
+            throw new IllegalArgumentException("Illegal file name");
+        }
+        String name = originalFilename.replace('\\', '/');
+        name = name.substring(name.lastIndexOf('/') + 1);
+        if (name.isEmpty() || name.equals(".") || name.equals("..")) {
+            throw new IllegalArgumentException("Illegal file name");
+        }
+        Path base = Paths.get(UPLOADED_FOLDER).toAbsolutePath().normalize();
+        Path resolved = base.resolve(name).normalize();
+        if (!base.equals(resolved.getParent())) {
+            throw new IllegalArgumentException("Illegal file name");
+        }
+        return resolved;
     }
 
     private void deleteFile(String filePath) {
@@ -174,6 +212,10 @@ public class FileUpload {
     private File convert(MultipartFile multiFile) throws Exception {
         String fileName = multiFile.getOriginalFilename();
         String suffix = fileName.substring(fileName.lastIndexOf("."));
+        // The suffix is user controlled: only allow a plain extension, never path characters
+        if (!SUFFIX_PATTERN.matcher(suffix).matches()) {
+            throw new IllegalArgumentException("Illegal file suffix");
+        }
         UUID uuid = Generators.timeBasedGenerator().generate();
         randomFilePath = UPLOADED_FOLDER + uuid + suffix;
         // 随机生成一个同后缀名的文件

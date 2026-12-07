@@ -14,10 +14,21 @@ import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
+import org.springframework.security.web.authentication.rememberme.AbstractRememberMeServices;
+import org.springframework.security.web.authentication.rememberme.RememberMeAuthenticationFilter;
+import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.util.WebUtils;
+
+import javax.servlet.FilterChain;
+import javax.servlet.ServletException;
+import javax.servlet.http.Cookie;
 import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.regex.Pattern;
 
 
 /**
@@ -72,6 +83,9 @@ public class WebSecurityConfig extends WebSecurityConfigurerAdapter {
 
         http.cors();
 
+        // Reject malformed/oversized remember-me cookies before Spring decodes them as Base64.
+        http.addFilterBefore(new RememberMeCookieFilter(), RememberMeAuthenticationFilter.class);
+
         // spring security login settings
         http.authorizeRequests()
                 .antMatchers(noNeedLoginUrl).permitAll() // no need to login page
@@ -84,6 +98,32 @@ public class WebSecurityConfig extends WebSecurityConfigurerAdapter {
                 .logout().logoutUrl("/logout").permitAll().and()
                 // tomcat默认JSESSION会话有效时间为30分钟，所以30分钟不操作会话将过期。为了解决这一问题，引入rememberMe功能。
                 .rememberMe();
+    }
+
+    /**
+     * Bounds and charset-checks the remember-me cookie value before it reaches the
+     * Base64 decoding done by the remember-me services.
+     */
+    private static class RememberMeCookieFilter extends OncePerRequestFilter {
+
+        private static final int MAX_COOKIE_LEN = 4096;
+        private static final Pattern COOKIE_PATTERN = Pattern.compile("^[A-Za-z0-9+/_%=.-]*$");
+
+        @Override
+        protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
+                                        FilterChain chain) throws ServletException, IOException {
+            Cookie cookie = WebUtils.getCookie(request,
+                    AbstractRememberMeServices.SPRING_SECURITY_REMEMBER_ME_COOKIE_KEY);
+            if (cookie != null) {
+                String value = cookie.getValue();
+                if (value != null && (value.length() > MAX_COOKIE_LEN
+                        || !COOKIE_PATTERN.matcher(value).matches())) {
+                    response.sendError(HttpServletResponse.SC_BAD_REQUEST);
+                    return;
+                }
+            }
+            chain.doFilter(request, response);
+        }
     }
 
     /**
