@@ -24,6 +24,9 @@ public class Jdbc {
     public void postgresql(String jdbcUrlBase64) throws Exception{
         byte[] b = SecurityUtil.decodeBase64Bounded(jdbcUrlBase64, MAX_JDBC_URL_BASE64_LEN);
         String jdbcUrl = new String(b);
+        if (!SecurityUtil.checkJdbcUrl(jdbcUrl, "postgresql")) {
+            throw new IllegalArgumentException("Illegal jdbc url");
+        }
         log.info(jdbcUrl);
         DriverManager.getConnection(jdbcUrl);
     }
@@ -33,6 +36,9 @@ public class Jdbc {
         Class.forName("com.ibm.db2.jcc.DB2Driver");
         byte[] b = SecurityUtil.decodeBase64Bounded(jdbcUrlBase64, MAX_JDBC_URL_BASE64_LEN);
         String jdbcUrl = new String(b);
+        if (!SecurityUtil.checkJdbcUrl(jdbcUrl, "db2")) {
+            throw new IllegalArgumentException("Illegal jdbc url");
+        }
         log.info(jdbcUrl);
         DriverManager.getConnection(jdbcUrl);
     }

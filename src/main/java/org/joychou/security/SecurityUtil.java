@@ -168,6 +168,44 @@ public class SecurityUtil {
     }
 
     /**
+     * Fail-closed check for outbound http(s) urls: http/https only and public destination addresses only.
+     * Redirects must be disabled by the caller.
+     *
+     * @param url The url that needs to check.
+     * @return Safe url returns true. Dangerous url returns false.
+     */
+    public static boolean checkSSRFPublicHttp(String url) {
+        return SSRFChecker.isSafePublicHttpUrl(url);
+    }
+
+
+    private static final Pattern JDBC_URL_PATTERN = Pattern.compile(
+            "^jdbc:(postgresql|db2)://([A-Za-z0-9._-]+|\\[[0-9A-Fa-f:.]+\\])(:[0-9]{1,5})?/[A-Za-z0-9_.-]+$");
+
+    /**
+     * Check a jdbc url built from untrusted input. Only <code>jdbc:postgresql://host[:port]/db</code> and
+     * <code>jdbc:db2://host[:port]/db</code> are accepted. Connection properties (query string, ';' or ':'
+     * properties, user info, multiple hosts) are rejected because they can load arbitrary classes / JNDI /
+     * files. The host must resolve to public addresses only.
+     *
+     * @param jdbcUrl  the jdbc url
+     * @param protocol expected sub protocol, postgresql or db2
+     * @return Safe jdbc url returns true. Dangerous url returns false.
+     */
+    public static boolean checkJdbcUrl(String jdbcUrl, String protocol) {
+        if (jdbcUrl == null || jdbcUrl.length() > 512) {
+            return false;
+        }
+        java.util.regex.Matcher m = JDBC_URL_PATTERN.matcher(jdbcUrl);
+        if (!m.matches() || !m.group(1).equals(protocol)) {
+            return false;
+        }
+        String port = m.group(3) == null ? "" : m.group(3);
+        return SSRFChecker.isSafePublicHttpUrl("http://" + m.group(2) + port + "/");
+    }
+
+
+    /**
      * Check ssrf by hook socket. Start socket hook.
      *
      * @author liergou @ 2020-04-04 02:15

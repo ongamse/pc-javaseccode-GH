@@ -100,6 +100,48 @@ public class SSRFChecker {
 
 
     /**
+     * Fail-closed check for an outbound http(s) URL: the scheme must be http/https and every address
+     * the host resolves to must be a public address (no loopback, any-local, link-local/metadata,
+     * private, CGNAT, multicast or IPv6 unique-local address). Any parse or resolve error is
+     * treated as unsafe. Callers must also disable redirect following (or re-check each hop).
+     *
+     * @param url the url that needs to check
+     * @return true if the url is a plain http(s) url pointing at public addresses only
+     */
+    public static boolean isSafePublicHttpUrl(String url) {
+        if (null == url || !SecurityUtil.isHttp(url)) {
+            return false;
+        }
+        try {
+            if (isInternalIpByUrl(url)) {
+                return false;
+            }
+            String host = url2host(url);
+            if (null == host || host.isEmpty()) {
+                return false;
+            }
+            for (InetAddress addr : InetAddress.getAllByName(host)) {
+                if (addr.isAnyLocalAddress() || addr.isLoopbackAddress() || addr.isLinkLocalAddress()
+                        || addr.isSiteLocalAddress() || addr.isMulticastAddress()) {
+                    return false;
+                }
+                byte[] b = addr.getAddress();
+                if (b.length == 4 && (b[0] & 0xFF) == 100 && (b[1] & 0xC0) == 64) {
+                    return false; // 100.64.0.0/10
+                }
+                if (b.length == 16 && (b[0] & 0xFE) == 0xFC) {
+                    return false; // fc00::/7
+                }
+            }
+            return true;
+        } catch (Exception e) {
+            logger.error("[-] SSRF check failed. Illegal url: " + e.getMessage());
+            return false;
+        }
+    }
+
+
+    /**
      * 判断一个URL的IP是否是内网IP
      *
      * @return 如果是内网IP，返回true；非内网IP，返回false。
