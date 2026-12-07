@@ -2,6 +2,7 @@ package org.joychou.controller;
 
 import org.joychou.config.Constants;
 import org.joychou.security.AntObjectInputStream;
+import org.joychou.security.SecurityUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -13,7 +14,6 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InvalidClassException;
 import java.io.ObjectInputStream;
-import java.util.Base64;
 
 import static org.springframework.web.util.WebUtils.getCookie;
 
@@ -27,6 +27,9 @@ import static org.springframework.web.util.WebUtils.getCookie;
 public class Deserialize {
 
     protected final Logger logger = LoggerFactory.getLogger(this.getClass());
+
+    // Cookie values are limited to about 4KB by browsers.
+    private static final int MAX_REMEMBER_ME_LEN = 8192;
 
     /**
      * java -jar ysoserial.jar CommonsCollections5 "open -a Calculator" | base64 <br>
@@ -42,7 +45,7 @@ public class Deserialize {
         }
 
         String rememberMe = cookie.getValue();
-        byte[] decoded = Base64.getDecoder().decode(rememberMe);
+        byte[] decoded = SecurityUtil.decodeBase64Bounded(rememberMe, MAX_REMEMBER_ME_LEN);
 
         ByteArrayInputStream bytes = new ByteArrayInputStream(decoded);
         ObjectInputStream in = new ObjectInputStream(bytes);
@@ -67,7 +70,7 @@ public class Deserialize {
             return "No rememberMe cookie. Right?";
         }
         String rememberMe = cookie.getValue();
-        byte[] decoded = Base64.getDecoder().decode(rememberMe);
+        byte[] decoded = SecurityUtil.decodeBase64Bounded(rememberMe, MAX_REMEMBER_ME_LEN);
 
         ByteArrayInputStream bytes = new ByteArrayInputStream(decoded);
 

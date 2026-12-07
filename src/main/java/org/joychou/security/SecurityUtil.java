@@ -20,6 +20,24 @@ public class SecurityUtil {
     private static final Pattern FILTER_PATTERN = Pattern.compile("^[a-zA-Z0-9_/\\.-]+$");
     private static Logger logger = LoggerFactory.getLogger(SecurityUtil.class);
 
+    private static final Pattern BASE64_PATTERN = Pattern.compile("^[A-Za-z0-9+/]*={0,2}$");
+
+    /**
+     * Strictly decode untrusted standard Base64 input: reject null, over-long input and
+     * characters outside the Base64 alphabet before handing it to the decoder.
+     *
+     * @param input     untrusted Base64 string
+     * @param maxLength maximum accepted length of the encoded string
+     * @return decoded bytes
+     * @throws IllegalArgumentException if the input is null, too long or not valid Base64
+     */
+    public static byte[] decodeBase64Bounded(String input, int maxLength) {
+        if (input == null || input.length() > maxLength || !BASE64_PATTERN.matcher(input).matches()) {
+            throw new IllegalArgumentException("Illegal base64 input");
+        }
+        return java.util.Base64.getDecoder().decode(input);
+    }
+
 
     /**
      * Determine if the URL starts with HTTP.
