@@ -32,6 +32,18 @@ public class WebUtils {
     }
 
 
+    /**
+     * Remove CR and LF characters so untrusted data cannot split an HTTP header.
+     * Returns null for null input (callers such as setHeader treat null as "no header").
+     */
+    public static String stripCRLF(String value) {
+        if (value == null) {
+            return null;
+        }
+        return value.replace("\r", "").replace("\n", "");
+    }
+
+
     public static String getFileExtension(String fullName) {
         Preconditions.checkNotNull(fullName);
         String fileName = (new File(fullName)).getName();
