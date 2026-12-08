@@ -51,6 +51,34 @@ public class SecurityUtil {
 
 
     /**
+     * Validate a redirect destination. Only same-origin relative paths (single leading
+     * slash, no backslash/control characters) or absolute http(s) urls accepted by
+     * {@link #checkURL(String)} are allowed.
+     *
+     * @param url the redirect target supplied by the user
+     * @return the safe target; null if the target is not allowed
+     */
+    public static String checkRedirectURL(String url) {
+        if (url == null || url.isEmpty()) {
+            return null;
+        }
+        if (url.startsWith("/")) {
+            if (url.startsWith("//") || url.indexOf('\\') >= 0) {
+                return null;
+            }
+            for (int i = 0; i < url.length(); i++) {
+                char c = url.charAt(i);
+                if (c <= 0x20 || c == 0x7f) {
+                    return null;
+                }
+            }
+            return url;
+        }
+        return checkURL(url);
+    }
+
+
+    /**
      * 同时支持一级域名和多级域名，相关配置在resources目录下url/url_safe_domain.xml文件。
      * 优先判断黑名单，如果满足黑名单return null。
      *
