@@ -1,5 +1,6 @@
 package org.joychou.security.ssrf;
 
+import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.URI;
@@ -71,7 +72,15 @@ public class SSRFChecker {
                     return false;  // 内网ip直接return，非内网ip继续判断是否有重定向
                 }
 
-                connection = (HttpURLConnection) new URL(finalUrl).openConnection();
+                // Connect to the URL object that was parsed and checked (http/https, public addresses only).
+                URL checkedUrl;
+                try {
+                    checkedUrl = checkAndParseHttpUrl(finalUrl);
+                } catch (IOException e) {
+                    logger.error("[-] SSRF check failed. Dangerous url: " + finalUrl);
+                    return false;
+                }
+                connection = (HttpURLConnection) checkedUrl.openConnection();
                 connection.setInstanceFollowRedirects(false);
                 connection.setUseCaches(false); // 设置为false，手动处理跳转，可以拿到每个跳转的URL
                 connection.setConnectTimeout(connectTime);
@@ -96,6 +105,93 @@ public class SSRFChecker {
             return true;  // 如果异常了，认为是安全的，防止是超时导致的异常而验证不成功。
         }
         return true; // 默认返回true
+    }
+
+
+    /**
+     * Parse an outbound url and make sure it is safe to request: the scheme must be http or https,
+     * a host must be present and every address the host resolves to must be a public address.
+     * The returned URL is built from the very same parsed URI that was checked.
+     * Callers that follow redirects must call this again for every redirect target.
+     *
+     * @param url untrusted url
+     * @return the validated URL
+     * @throws IOException if the url is malformed, not http(s), or resolves to a non-public address
+     */
+    public static URL checkAndParseHttpUrl(String url) throws IOException {
+        if (null == url) {
+            throw new IOException("Illegal url");
+        }
+        URI uri;
+        try {
+            uri = new URI(url.trim());
+        } catch (Exception e) {
+            throw new IOException("Illegal url");
+        }
+        String scheme = uri.getScheme();
+        if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+            throw new IOException("Illegal url protocol: " + scheme);
+        }
+        String host = uri.getHost();
+        if (StringUtils.isEmpty(host)) {
+            throw new IOException("Illegal url host");
+        }
+        if (isInternalHost(host)) {
+            logger.error("[-] SSRF check failed. Dangerous host: " + host);
+            throw new IOException("[-] SSRF check failed. Internal host: " + host);
+        }
+        return uri.toURL();
+    }
+
+
+    /**
+     * Resolve a host and check all of its addresses. Fails closed: an unresolvable host is treated as internal.
+     *
+     * @return true if any resolved address is not a public address.
+     */
+    public static boolean isInternalHost(String host) {
+        if (StringUtils.isEmpty(host)) {
+            return true;
+        }
+        try {
+            // Let InetAddress parse the host exactly as the socket layer will do later.
+            InetAddress[] addresses = InetAddress.getAllByName(host);
+            if (addresses.length == 0) {
+                return true;
+            }
+            for (InetAddress address : addresses) {
+                if (isNonPublicAddress(address)) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (Exception e) {
+            logger.error("isInternalHost exception " + e.getMessage());
+            return true;
+        }
+    }
+
+
+    /**
+     * Loopback, any-local, link-local (including 169.254.169.254 cloud metadata), site-local, multicast,
+     * IPv6 unique local (fc00::/7), carrier grade NAT (100.64.0.0/10) and the configured block subnets.
+     */
+    private static boolean isNonPublicAddress(InetAddress address) {
+        if (address.isAnyLocalAddress() || address.isLoopbackAddress() || address.isLinkLocalAddress()
+                || address.isSiteLocalAddress() || address.isMulticastAddress()) {
+            return true;
+        }
+        byte[] raw = address.getAddress();
+        if (raw.length == 16) {
+            return (raw[0] & 0xfe) == 0xfc;
+        }
+        if (raw.length == 4) {
+            if ((raw[0] & 0xff) == 100 && (raw[1] & 0xc0) == 64) {
+                return true;
+            }
+            return isInternalIp(address.getHostAddress());
+        }
+        return true;
     }
 
 

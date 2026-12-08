@@ -1,5 +1,6 @@
 package org.joychou.controller;
 
+import org.springframework.web.util.HtmlUtils;
 
 import org.joychou.security.SecurityUtil;
 import org.slf4j.Logger;
@@ -8,7 +9,8 @@ import org.springframework.web.bind.annotation.*;
 
 import javax.servlet.http.HttpServletResponse;
 import java.io.IOException;
-import java.net.URL;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -104,14 +106,25 @@ public class URLWhiteList {
             return;
         }
 
-        URL u = new URL(url);
+        // Strict RFC 3986 parsing (rejects backslash and other characters browsers treat differently).
+        URI u;
+        try {
+            u = new URI(url);
+        } catch (URISyntaxException e) {
+            return;
+        }
         String host = u.getHost();
         logger.info("host:  " + host);
+        if (host == null) {
+            return;
+        }
+        host = host.toLowerCase();
 
         // endsWith .
         for (String domain : domainwhitelist) {
             if (host.endsWith("." + domain)) {
-                res.sendRedirect(url);
+                res.sendRedirect(u.toASCIIString());
+                return;
             }
         }
 
@@ -135,9 +148,9 @@ public class URLWhiteList {
 
         for (String whiteHost: whiteDomainlists){
             if (whiteHost.startsWith(".") && host.endsWith(whiteHost)) {
-                return url;
+                return HtmlUtils.htmlEscape(url);
             } else if (!whiteHost.startsWith(".") && host.equals(whiteHost)) {
-                return url;
+                return HtmlUtils.htmlEscape(url);
             }
         }
 

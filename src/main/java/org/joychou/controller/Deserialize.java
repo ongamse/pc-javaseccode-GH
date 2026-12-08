@@ -12,7 +12,6 @@ import javax.servlet.http.HttpServletRequest;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InvalidClassException;
-import java.io.ObjectInputStream;
 import java.util.Base64;
 
 import static org.springframework.web.util.WebUtils.getCookie;
@@ -28,6 +27,8 @@ public class Deserialize {
 
     protected final Logger logger = LoggerFactory.getLogger(this.getClass());
 
+    private static final int MAX_COOKIE_LENGTH = 8192;
+
     /**
      * java -jar ysoserial.jar CommonsCollections5 "open -a Calculator" | base64 <br>
      * <a href="http://localhost:8080/deserialize/rememberMe/vuln">http://localhost:8080/deserialize/rememberMe/vuln</a>
@@ -41,15 +42,35 @@ public class Deserialize {
             return "No rememberMe cookie. Right?";
         }
 
-        String rememberMe = cookie.getValue();
-        byte[] decoded = Base64.getDecoder().decode(rememberMe);
+        byte[] decoded = decodeCookie(cookie.getValue());
+        if (decoded == null) {
+            return "Invalid rememberMe cookie.";
+        }
 
         ByteArrayInputStream bytes = new ByteArrayInputStream(decoded);
-        ObjectInputStream in = new ObjectInputStream(bytes);
-        in.readObject();
-        in.close();
+        // Class deny-list check is applied to the decoded attacker-controlled data.
+        try (AntObjectInputStream in = new AntObjectInputStream(bytes)) {
+            in.readObject();
+        } catch (InvalidClassException e) {
+            logger.info(e.toString());
+            return "Invalid rememberMe cookie.";
+        }
 
         return "Are u ok?";
+    }
+
+    /**
+     * Bound the size and strictly Base64-decode the cookie. Returns null when invalid.
+     */
+    private static byte[] decodeCookie(String value) {
+        if (value == null || value.length() > MAX_COOKIE_LENGTH) {
+            return null;
+        }
+        try {
+            return Base64.getDecoder().decode(value);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 
     /**
@@ -66,8 +87,10 @@ public class Deserialize {
         if (null == cookie) {
             return "No rememberMe cookie. Right?";
         }
-        String rememberMe = cookie.getValue();
-        byte[] decoded = Base64.getDecoder().decode(rememberMe);
+        byte[] decoded = decodeCookie(cookie.getValue());
+        if (decoded == null) {
+            return "Invalid rememberMe cookie.";
+        }
 
         ByteArrayInputStream bytes = new ByteArrayInputStream(decoded);
 
