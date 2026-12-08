@@ -12,11 +12,15 @@ import lombok.extern.slf4j.Slf4j;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.Date;
+import java.util.regex.Pattern;
 
 @Slf4j
 public class JwtUtils {
 
     private static final long EXPIRE = 1440 * 60 * 1000;  // 1440 Minutes, 1 DAY
+    private static final int MAX_TOKEN_LENGTH = 8192;
+    private static final Pattern TOKEN_FORMAT =
+            Pattern.compile("^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]*$");
     private static final String SECRET = "123456";
     private static final String B64_SECRET = Base64.getEncoder().encodeToString(SECRET.getBytes(StandardCharsets.UTF_8));
 
@@ -39,7 +43,20 @@ public class JwtUtils {
                 .compact();
     }
 
+    /**
+     * Bound the size and shape (three base64url segments) of an untrusted token
+     * before any library Base64-decodes it.
+     */
+    private static boolean isWellFormedToken(String token) {
+        return token != null
+                && token.length() <= MAX_TOKEN_LENGTH
+                && TOKEN_FORMAT.matcher(token).matches();
+    }
+
     public static String getUserIdFromJjwtToken(String token) {
+        if (!isWellFormedToken(token)) {
+            return "Invalid token";
+        }
         try {
             Claims claims = Jwts.parser().setSigningKey(B64_SECRET).parseClaimsJws(token).getBody();
             return (String)claims.get("userid");
@@ -70,6 +87,10 @@ public class JwtUtils {
      * @return Valid token returns true. Invalid token returns false.
      */
     public static Boolean verifyTokenByJavaJwt(String token) {
+        if (!isWellFormedToken(token)) {
+            log.error("token is malformed or too long");
+            return false;
+        }
         try {
             Algorithm algorithm = Algorithm.HMAC256(SECRET);
             JWTVerifier verifier = JWT.require(algorithm).build();
