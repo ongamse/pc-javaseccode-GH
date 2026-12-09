@@ -129,7 +129,7 @@ public class SSRF {
 
             String downLoadImgFileName = WebUtils.getNameWithoutExtension(url) + "." + WebUtils.getFileExtension(url);
             // download
-            response.setHeader("content-disposition", "attachment;fileName=" + downLoadImgFileName);
+            response.setHeader("content-disposition", "attachment;fileName=" + WebUtils.sanitizeHeaderValue(downLoadImgFileName));
 
             HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
             // a validated host must not be able to redirect to an unvalidated one
