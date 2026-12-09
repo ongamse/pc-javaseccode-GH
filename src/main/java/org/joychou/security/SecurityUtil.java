@@ -20,6 +20,8 @@ import java.util.regex.Pattern;
 public class SecurityUtil {
 
     private static final Pattern FILTER_PATTERN = Pattern.compile("^[a-zA-Z0-9_/\\.-]+$");
+    // Same-origin path only: starts with a single "/", no backslash, whitespace or control chars.
+    private static final Pattern RELATIVE_REDIRECT_PATTERN = Pattern.compile("^/(?![/\\\\])[^\\\\\\s\\p{Cntrl}]*$");
     private static final Pattern JDBC_URL_PATTERN =
             Pattern.compile("^jdbc:(postgresql|db2)://([A-Za-z0-9.-]+)(?::[0-9]{1,5})?/[A-Za-z0-9_-]+$");
     private static final Map<String, String[]> ALLOWED_COMMANDS = new HashMap<>();
@@ -158,6 +160,26 @@ public class SecurityUtil {
             logger.error(e.toString());
             return null;
         }
+    }
+
+
+    /**
+     * Validate a redirect target. Only two forms are accepted:
+     * an absolute http/https url whose host passes {@link #checkURL(String)}, or a same-origin
+     * absolute path such as <code>/a/b?c=d</code> (no scheme-relative <code>//host</code>,
+     * no backslash, no whitespace or control characters).
+     *
+     * @param url the untrusted redirect target
+     * @return the original url when it is safe to redirect to; null otherwise
+     */
+    public static String checkRedirectURL(String url) {
+        if (url == null || url.isEmpty()) {
+            return null;
+        }
+        if (RELATIVE_REDIRECT_PATTERN.matcher(url).matches()) {
+            return url;
+        }
+        return checkURL(url);
     }
 
 

@@ -109,10 +109,16 @@ public class URLWhiteList {
         String host = SecurityUtil.gethost(url);
         logger.info("host:  " + host);
 
+        // The shared allowlist/blocklist (url_safe_domain.xml) must also accept the target.
+        String safeUrl = SecurityUtil.checkURL(url);
+        if (safeUrl == null) {
+            return;
+        }
+
         // endsWith .
         for (String domain : domainwhitelist) {
             if (host.endsWith("." + domain)) {
-                res.sendRedirect(url);
+                res.sendRedirect(safeUrl);
                 return;
             }
         }
