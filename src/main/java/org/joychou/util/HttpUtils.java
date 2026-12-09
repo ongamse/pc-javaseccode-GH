@@ -5,6 +5,8 @@ import org.apache.commons.httpclient.HttpClient;
 import org.apache.commons.httpclient.methods.GetMethod;
 import org.apache.commons.io.IOUtils;
 import org.apache.http.HttpResponse;
+import org.apache.http.client.config.RequestConfig;
+import org.apache.http.client.fluent.Executor;
 import org.apache.http.client.fluent.Request;
 import org.apache.http.client.methods.HttpGet;
 import org.apache.http.impl.client.CloseableHttpClient;
@@ -14,6 +16,7 @@ import org.apache.http.impl.nio.client.HttpAsyncClients;
 import org.apache.http.util.EntityUtils;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
+import org.joychou.security.SecurityUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -24,8 +27,7 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URI;
-import java.net.URL;
-import java.net.URLConnection;
+import java.net.URISyntaxException;
 import java.util.concurrent.*;
 
 /**
@@ -35,10 +37,48 @@ public class HttpUtils {
 
     private final static Logger logger = LoggerFactory.getLogger(HttpUtils.class);
 
+    /**
+     * Validate an untrusted url against the SSRF policy: http/https only, and the host must
+     * resolve to a non-internal address. The returned URI is what must be requested.
+     */
+    private static URI validatedUri(String url) throws IOException {
+        if (url == null || !SecurityUtil.checkSSRFWithoutRedirect(url)) {
+            throw new IOException("[-] SSRF check failed");
+        }
+        try {
+            return new URI(url);
+        } catch (URISyntaxException e) {
+            throw new IOException("[-] SSRF check failed");
+        }
+    }
+
+
+    /**
+     * Open a connection to an already validated URI. Redirects are not followed, so a validated
+     * host cannot bounce the request to an unvalidated one.
+     */
+    private static HttpURLConnection openConnection(URI uri) throws IOException {
+        HttpURLConnection conn = (HttpURLConnection) uri.toURL().openConnection();
+        conn.setInstanceFollowRedirects(false);
+        return conn;
+    }
+
+
+    private static RequestConfig noRedirectConfig() {
+        return RequestConfig.custom().setRedirectsEnabled(false).build();
+    }
+
+
     public static String commonHttpClient(String url) {
 
         HttpClient client = new HttpClient();
-        GetMethod method = new GetMethod(url);
+        GetMethod method;
+        try {
+            method = new GetMethod(validatedUri(url).toString());
+        } catch (IOException e) {
+            return "Error: " + e.getMessage();
+        }
+        method.setFollowRedirects(false);
 
         try {
             client.executeMethod(method); // send request
@@ -56,7 +96,8 @@ public class HttpUtils {
 
     public static String request(String url) {
         try {
-            return Request.Get(url).execute().returnContent().toString();
+            CloseableHttpClient client = HttpClients.custom().disableRedirectHandling().build();
+            return Executor.newInstance(client).execute(Request.Get(validatedUri(url))).returnContent().toString();
         } catch (Exception e) {
             return e.getMessage();
         }
@@ -70,9 +111,9 @@ public class HttpUtils {
         try {
 
             CloseableHttpClient client = HttpClients.createDefault();
-            HttpGet httpGet = new HttpGet(url);
-            // set redirect enable false
-            // httpGet.setConfig(RequestConfig.custom().setRedirectsEnabled(false).build());
+            HttpGet httpGet = new HttpGet(validatedUri(url));
+            // do not follow redirects to unvalidated hosts
+            httpGet.setConfig(noRedirectConfig());
             HttpResponse httpResponse = client.execute(httpGet); // send request
             BufferedReader rd = new BufferedReader(new InputStreamReader(httpResponse.getEntity().getContent()));
 
@@ -91,8 +132,7 @@ public class HttpUtils {
 
     public static String URLConnection(String url) {
         try {
-            URL u = new URL(url);
-            URLConnection urlConnection = u.openConnection();
+            HttpURLConnection urlConnection = openConnection(validatedUri(url));
             BufferedReader in = new BufferedReader(new InputStreamReader(urlConnection.getInputStream())); //send request
             String inputLine;
             StringBuilder html = new StringBuilder();
@@ -115,10 +155,7 @@ public class HttpUtils {
      */
     public static String HttpURLConnection(String url) {
         try {
-            URL u = new URL(url);
-            URLConnection urlConnection = u.openConnection();
-            HttpURLConnection conn = (HttpURLConnection) urlConnection;
-//             conn.setInstanceFollowRedirects(false);
+            HttpURLConnection conn = openConnection(validatedUri(url));
 //             Many HttpURLConnection methods can send http request, such as getResponseCode, getHeaderField
             InputStream is = conn.getInputStream();  // send request
             BufferedReader in = new BufferedReader(new InputStreamReader(is));
@@ -144,8 +181,8 @@ public class HttpUtils {
      */
     public static String Jsoup(String url) {
         try {
-            Document doc = Jsoup.connect(url)
-//                    .followRedirects(false)
+            Document doc = Jsoup.connect(validatedUri(url).toString())
+                    .followRedirects(false)
                     .timeout(3000)
                     .cookie("name", "joychou") // request cookies
                     .execute().parse();
@@ -163,8 +200,10 @@ public class HttpUtils {
      */
     public static String okhttp(String url) throws IOException {
         OkHttpClient client = new OkHttpClient();
-//         client.setFollowRedirects(false);
-        com.squareup.okhttp.Request ok_http = new com.squareup.okhttp.Request.Builder().url(url).build();
+        client.setFollowRedirects(false);
+        client.setFollowSslRedirects(false);
+        com.squareup.okhttp.Request ok_http = new com.squareup.okhttp.Request.Builder()
+                .url(validatedUri(url).toURL()).build();
         return client.newCall(ok_http).execute().body().string();
     }
 
@@ -178,8 +217,11 @@ public class HttpUtils {
      */
     public static void imageIO(String url) {
         try {
-            URL u = new URL(url);
-            ImageIO.read(u); // send request
+            // Only remote http(s) pictures; never file:, jar:, etc. which would read local files
+            HttpURLConnection conn = openConnection(validatedUri(url));
+            try (InputStream in = conn.getInputStream()) {
+                ImageIO.read(in); // send request
+            }
         } catch (IOException e) {
             logger.error(e.getMessage());
         }
@@ -195,7 +237,7 @@ public class HttpUtils {
      */
     public static void IOUtils(String url) {
         try {
-            IOUtils.toByteArray(URI.create(url));
+            IOUtils.toByteArray(openConnection(validatedUri(url)));
         } catch (IOException e) {
             logger.error(e.getMessage());
         }
@@ -206,7 +248,8 @@ public class HttpUtils {
         CloseableHttpAsyncClient httpclient = HttpAsyncClients.createDefault();
         try {
             httpclient.start();
-            final HttpGet request = new HttpGet(url);
+            final HttpGet request = new HttpGet(validatedUri(url));
+            request.setConfig(noRedirectConfig());
             Future<HttpResponse> future = httpclient.execute(request, null);
             HttpResponse response = future.get(6000, TimeUnit.MILLISECONDS);
             return EntityUtils.toString(response.getEntity());

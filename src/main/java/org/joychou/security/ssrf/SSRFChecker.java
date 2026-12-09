@@ -1,6 +1,7 @@
 package org.joychou.security.ssrf;
 
 import java.net.HttpURLConnection;
+import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.URL;
@@ -71,6 +72,11 @@ public class SSRFChecker {
                     return false;  // 内网ip直接return，非内网ip继续判断是否有重定向
                 }
 
+                // Only http/https may be opened, including for every redirect target.
+                if (!SecurityUtil.isHttp(finalUrl)) {
+                    return false;
+                }
+
                 connection = (HttpURLConnection) new URL(finalUrl).openConnection();
                 connection.setInstanceFollowRedirects(false);
                 connection.setUseCaches(false); // 设置为false，手动处理跳转，可以拿到每个跳转的URL
@@ -135,10 +141,29 @@ public class SSRFChecker {
         ArrayList<String> blackSubnets = WebConfig.getSsrfBlockIps();
         for (String subnet : blackSubnets) {
             SubnetUtils utils = new SubnetUtils(subnet);
-            if (utils.getInfo().isInRange(strIP)) {
+            try {
+                if (utils.getInfo().isInRange(strIP)) {
+                    logger.error("[-] SSRF check failed. Internal IP: " + strIP);
+                    return true;
+                }
+            } catch (IllegalArgumentException e) {
+                // SubnetUtils only handles IPv4 literals; the address-class check below covers the rest.
+                logger.debug("Not an IPv4 literal: " + strIP);
+            }
+        }
+
+        // Loopback, wildcard, link-local (incl. cloud metadata 169.254.0.0/16), private and IPv6 unique-local.
+        try {
+            InetAddress addr = InetAddress.getByName(strIP);
+            boolean uniqueLocalV6 = addr instanceof Inet6Address && (addr.getAddress()[0] & 0xfe) == 0xfc;
+            if (addr.isAnyLocalAddress() || addr.isLoopbackAddress() || addr.isLinkLocalAddress()
+                    || addr.isSiteLocalAddress() || uniqueLocalV6) {
                 logger.error("[-] SSRF check failed. Internal IP: " + strIP);
                 return true;
             }
+        } catch (Exception e) {
+            logger.error("[-] SSRF check failed. Illegal IP: " + strIP);
+            return true;
         }
 
         return false;
@@ -289,12 +314,14 @@ public class SSRFChecker {
      */
     private static String url2host(String url) {
         try {
+            // Only http/https is accepted; check the scheme before parsing.
+            if (!SecurityUtil.isHttp(url)) {
+                return "";
+            }
             // use URI instead of URL
             URI u = new URI(url);
-            if (SecurityUtil.isHttp(url)) {
-                return u.getHost();
-            }
-            return "";
+            String host = u.getHost();
+            return host == null ? "" : host;
         } catch (Exception e) {
             return "";
         }

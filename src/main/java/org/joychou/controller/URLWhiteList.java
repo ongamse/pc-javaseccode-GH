@@ -5,10 +5,10 @@ import org.joychou.security.SecurityUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.util.HtmlUtils;
 
 import javax.servlet.http.HttpServletResponse;
 import java.io.IOException;
-import java.net.URL;
 import java.util.ArrayList;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -39,7 +39,7 @@ public class URLWhiteList {
         String host = SecurityUtil.gethost(url);
 
         for (String domain : domainwhitelist) {
-            if (host.endsWith(domain)) {
+            if (host.equals(domain) || host.endsWith("." + domain)) {
                 return "Good url.";
             }
         }
@@ -59,7 +59,7 @@ public class URLWhiteList {
         String host = SecurityUtil.gethost(url);
 
         for (String domain : domainwhitelist) {
-            if (host.contains(domain)) {
+            if (host.equals(domain) || host.endsWith("." + domain)) {
                 return "Good url.";
             }
         }
@@ -75,10 +75,10 @@ public class URLWhiteList {
     public String regex(@RequestParam("url") String url) {
 
         String host = SecurityUtil.gethost(url);
-        Pattern p = Pattern.compile("joychou\\.org$");
+        Pattern p = Pattern.compile("^(?:[a-z0-9-]+\\.)*joychou\\.org$");
         Matcher m = p.matcher(host);
 
-        if (m.find()) {
+        if (m.matches()) {
             return "Good url.";
         } else {
             return "Bad url.";
@@ -104,14 +104,22 @@ public class URLWhiteList {
             return;
         }
 
-        URL u = new URL(url);
-        String host = u.getHost();
+        // Use the same RFC 3986 parser that the redirect target is resolved with (java.net.URL
+        // and browsers disagree on backslashes); an unparsable URL yields an empty host.
+        String host = SecurityUtil.gethost(url);
         logger.info("host:  " + host);
+
+        // The shared allowlist/blocklist (url_safe_domain.xml) must also accept the target.
+        String safeUrl = SecurityUtil.checkURL(url);
+        if (safeUrl == null) {
+            return;
+        }
 
         // endsWith .
         for (String domain : domainwhitelist) {
             if (host.endsWith("." + domain)) {
-                res.sendRedirect(url);
+                res.sendRedirect(safeUrl);
+                return;
             }
         }
 
@@ -135,9 +143,9 @@ public class URLWhiteList {
 
         for (String whiteHost: whiteDomainlists){
             if (whiteHost.startsWith(".") && host.endsWith(whiteHost)) {
-                return url;
+                return HtmlUtils.htmlEscape(url);
             } else if (!whiteHost.startsWith(".") && host.equals(whiteHost)) {
-                return url;
+                return HtmlUtils.htmlEscape(url);
             }
         }
 

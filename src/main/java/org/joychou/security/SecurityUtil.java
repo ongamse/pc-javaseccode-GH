@@ -12,13 +12,29 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URLDecoder;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 
 public class SecurityUtil {
 
     private static final Pattern FILTER_PATTERN = Pattern.compile("^[a-zA-Z0-9_/\\.-]+$");
+    // Same-origin path only: starts with a single "/", no backslash, whitespace or control chars.
+    private static final Pattern RELATIVE_REDIRECT_PATTERN = Pattern.compile("^/(?![/\\\\])[^\\\\\\s\\p{Cntrl}]*$");
+    private static final Pattern JDBC_URL_PATTERN =
+            Pattern.compile("^jdbc:(postgresql|db2)://([A-Za-z0-9.-]+)(?::[0-9]{1,5})?/[A-Za-z0-9_-]+$");
+    private static final Map<String, String[]> ALLOWED_COMMANDS = new HashMap<>();
     private static Logger logger = LoggerFactory.getLogger(SecurityUtil.class);
+
+    static {
+        ALLOWED_COMMANDS.put("whoami", new String[]{"whoami"});
+        ALLOWED_COMMANDS.put("id", new String[]{"id"});
+        ALLOWED_COMMANDS.put("date", new String[]{"date"});
+        ALLOWED_COMMANDS.put("hostname", new String[]{"hostname"});
+        ALLOWED_COMMANDS.put("uname", new String[]{"uname"});
+        ALLOWED_COMMANDS.put("pwd", new String[]{"pwd"});
+    }
 
 
     /**
@@ -28,7 +44,46 @@ public class SecurityUtil {
      * @return true or false
      */
     public static boolean isHttp(String url) {
-        return url.startsWith("http://") || url.startsWith("https://");
+        if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) {
+            return false;
+        }
+        // The prefix alone is not enough: the URL must parse and carry a real host
+        // (rejects e.g. "http:///x", "http://evil.com\\@good.com" and other parser-confusion forms).
+        try {
+            return new URI(url).getHost() != null;
+        } catch (URISyntaxException e) {
+            return false;
+        }
+    }
+
+
+    /**
+     * Strict JDBC url allowlist: <code>jdbc:&lt;subprotocol&gt;://host[:port]/database</code> only.
+     * The subprotocol and the host must match the allowlist exactly. Query strings, matrix
+     * properties, userinfo and any other driver properties (for example socketFactory or
+     * a remote config url, which make the driver load or fetch attacker-chosen resources)
+     * are rejected.
+     *
+     * @param jdbcUrl       the untrusted jdbc url
+     * @param subprotocol   the only allowed subprotocol, e.g. postgresql
+     * @param allowedHosts  hosts the application may connect to
+     * @return true only when the url is allowed
+     */
+    public static boolean checkJdbcUrl(String jdbcUrl, String subprotocol, java.util.List<String> allowedHosts) {
+        if (jdbcUrl == null || subprotocol == null || allowedHosts == null) {
+            return false;
+        }
+        java.util.regex.Matcher m = JDBC_URL_PATTERN.matcher(jdbcUrl);
+        if (!m.matches() || !m.group(1).equals(subprotocol)) {
+            return false;
+        }
+        String host = m.group(2).toLowerCase();
+        for (String allowed : allowedHosts) {
+            if (allowed != null && host.equals(allowed.trim().toLowerCase())) {
+                return true;
+            }
+        }
+        return false;
     }
 
 
@@ -41,7 +96,14 @@ public class SecurityUtil {
     public static String gethost(String url) {
         try {
             URI uri = new URI(url);
-            return uri.getHost().toLowerCase();
+            String scheme = uri.getScheme();
+            String host = uri.getHost();
+            // Strict parsing: only http/https URLs with a real host are accepted.
+            if (host == null || scheme == null
+                    || !("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))) {
+                return "";
+            }
+            return host.toLowerCase();
         } catch (URISyntaxException e) {
             return "";
         }
@@ -98,6 +160,26 @@ public class SecurityUtil {
             logger.error(e.toString());
             return null;
         }
+    }
+
+
+    /**
+     * Validate a redirect target. Only two forms are accepted:
+     * an absolute http/https url whose host passes {@link #checkURL(String)}, or a same-origin
+     * absolute path such as <code>/a/b?c=d</code> (no scheme-relative <code>//host</code>,
+     * no backslash, no whitespace or control characters).
+     *
+     * @param url the untrusted redirect target
+     * @return the original url when it is safe to redirect to; null otherwise
+     */
+    public static String checkRedirectURL(String url) {
+        if (url == null || url.isEmpty()) {
+            return null;
+        }
+        if (RELATIVE_REDIRECT_PATTERN.matcher(url).matches()) {
+            return url;
+        }
+        return checkURL(url);
     }
 
 
@@ -205,6 +287,23 @@ public class SecurityUtil {
         }
 
         return input;
+    }
+
+
+    /**
+     * Fixed allowlist of argument-less commands that endpoints may run on behalf of a caller.
+     * The returned argv comes from this table, never from the caller's input, and is meant to be
+     * passed to ProcessBuilder directly (no shell).
+     *
+     * @param input requested command name
+     * @return argv of the allowlisted command, or null when the command is not allowed
+     */
+    public static String[] allowedCommand(String input) {
+        if (input == null) {
+            return null;
+        }
+        String[] argv = ALLOWED_COMMANDS.get(input.trim());
+        return argv == null ? null : argv.clone();
     }
 
 
