@@ -20,6 +20,8 @@ import java.util.regex.Pattern;
 public class SecurityUtil {
 
     private static final Pattern FILTER_PATTERN = Pattern.compile("^[a-zA-Z0-9_/\\.-]+$");
+    private static final Pattern JDBC_URL_PATTERN =
+            Pattern.compile("^jdbc:(postgresql|db2)://([A-Za-z0-9.-]+)(?::[0-9]{1,5})?/[A-Za-z0-9_-]+$");
     private static final Map<String, String[]> ALLOWED_COMMANDS = new HashMap<>();
     private static Logger logger = LoggerFactory.getLogger(SecurityUtil.class);
 
@@ -40,7 +42,46 @@ public class SecurityUtil {
      * @return true or false
      */
     public static boolean isHttp(String url) {
-        return url.startsWith("http://") || url.startsWith("https://");
+        if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) {
+            return false;
+        }
+        // The prefix alone is not enough: the URL must parse and carry a real host
+        // (rejects e.g. "http:///x", "http://evil.com\\@good.com" and other parser-confusion forms).
+        try {
+            return new URI(url).getHost() != null;
+        } catch (URISyntaxException e) {
+            return false;
+        }
+    }
+
+
+    /**
+     * Strict JDBC url allowlist: <code>jdbc:&lt;subprotocol&gt;://host[:port]/database</code> only.
+     * The subprotocol and the host must match the allowlist exactly. Query strings, matrix
+     * properties, userinfo and any other driver properties (for example socketFactory or
+     * a remote config url, which make the driver load or fetch attacker-chosen resources)
+     * are rejected.
+     *
+     * @param jdbcUrl       the untrusted jdbc url
+     * @param subprotocol   the only allowed subprotocol, e.g. postgresql
+     * @param allowedHosts  hosts the application may connect to
+     * @return true only when the url is allowed
+     */
+    public static boolean checkJdbcUrl(String jdbcUrl, String subprotocol, java.util.List<String> allowedHosts) {
+        if (jdbcUrl == null || subprotocol == null || allowedHosts == null) {
+            return false;
+        }
+        java.util.regex.Matcher m = JDBC_URL_PATTERN.matcher(jdbcUrl);
+        if (!m.matches() || !m.group(1).equals(subprotocol)) {
+            return false;
+        }
+        String host = m.group(2).toLowerCase();
+        for (String allowed : allowedHosts) {
+            if (allowed != null && host.equals(allowed.trim().toLowerCase())) {
+                return true;
+            }
+        }
+        return false;
     }
 
 
@@ -53,7 +94,14 @@ public class SecurityUtil {
     public static String gethost(String url) {
         try {
             URI uri = new URI(url);
-            return uri.getHost().toLowerCase();
+            String scheme = uri.getScheme();
+            String host = uri.getHost();
+            // Strict parsing: only http/https URLs with a real host are accepted.
+            if (host == null || scheme == null
+                    || !("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))) {
+                return "";
+            }
+            return host.toLowerCase();
         } catch (URISyntaxException e) {
             return "";
         }
