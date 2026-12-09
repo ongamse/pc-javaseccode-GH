@@ -26,15 +26,24 @@ public class Cors {
     @GetMapping("/vuln/origin")
     public String vuls1(HttpServletRequest request, HttpServletResponse response) {
         String origin = request.getHeader("origin");
-        response.setHeader("Access-Control-Allow-Origin", WebUtils.sanitizeHeaderValue(origin)); // set origin from header
-        response.setHeader("Access-Control-Allow-Credentials", "true");  // allow cookie
+        // Only echo the origin (and allow cookies) when it is in the allowlist; otherwise omit the headers.
+        String safeOrigin = SecurityUtil.checkURL(origin);
+        if (safeOrigin != null) {
+            response.setHeader("Access-Control-Allow-Origin", WebUtils.sanitizeHeaderValue(safeOrigin));
+            response.setHeader("Access-Control-Allow-Credentials", "true");  // allow cookie
+            response.addHeader("Vary", "Origin");
+        }
         return info;
     }
 
     @GetMapping("/vuln/setHeader")
-    public String vuls2(HttpServletResponse response) {
-        // 后端设置Access-Control-Allow-Origin为*的情况下，跨域的时候前端如果设置withCredentials为true会异常
-        response.setHeader("Access-Control-Allow-Origin", "*");
+    public String vuls2(HttpServletRequest request, HttpServletResponse response) {
+        // No wildcard: only allowlisted origins get Access-Control-Allow-Origin, otherwise the header is omitted.
+        String safeOrigin = SecurityUtil.checkURL(request.getHeader("Origin"));
+        if (safeOrigin != null) {
+            response.setHeader("Access-Control-Allow-Origin", WebUtils.sanitizeHeaderValue(safeOrigin));
+            response.addHeader("Vary", "Origin");
+        }
         return info;
     }
 
