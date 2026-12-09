@@ -12,13 +12,25 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URLDecoder;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 
 public class SecurityUtil {
 
     private static final Pattern FILTER_PATTERN = Pattern.compile("^[a-zA-Z0-9_/\\.-]+$");
+    private static final Map<String, String[]> ALLOWED_COMMANDS = new HashMap<>();
     private static Logger logger = LoggerFactory.getLogger(SecurityUtil.class);
+
+    static {
+        ALLOWED_COMMANDS.put("whoami", new String[]{"whoami"});
+        ALLOWED_COMMANDS.put("id", new String[]{"id"});
+        ALLOWED_COMMANDS.put("date", new String[]{"date"});
+        ALLOWED_COMMANDS.put("hostname", new String[]{"hostname"});
+        ALLOWED_COMMANDS.put("uname", new String[]{"uname"});
+        ALLOWED_COMMANDS.put("pwd", new String[]{"pwd"});
+    }
 
 
     /**
@@ -205,6 +217,23 @@ public class SecurityUtil {
         }
 
         return input;
+    }
+
+
+    /**
+     * Fixed allowlist of argument-less commands that endpoints may run on behalf of a caller.
+     * The returned argv comes from this table, never from the caller's input, and is meant to be
+     * passed to ProcessBuilder directly (no shell).
+     *
+     * @param input requested command name
+     * @return argv of the allowlisted command, or null when the command is not allowed
+     */
+    public static String[] allowedCommand(String input) {
+        if (input == null) {
+            return null;
+        }
+        String[] argv = ALLOWED_COMMANDS.get(input.trim());
+        return argv == null ? null : argv.clone();
     }
 
 
