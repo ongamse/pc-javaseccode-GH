@@ -6,10 +6,14 @@ import org.joychou.dao.User;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
 import java.sql.*;
+import java.util.ArrayList;
 import java.util.List;
 
 
@@ -40,6 +44,40 @@ public class SQLI {
 
     @Resource
     private UserMapper userMapper;
+
+    private static final String ROLE_ADMIN = "ROLE_ADMIN";
+
+    /**
+     * Whether the authenticated caller holds the admin role.
+     */
+    private static boolean isAdmin(Authentication auth) {
+        if (auth == null) {
+            return false;
+        }
+        for (GrantedAuthority authority : auth.getAuthorities()) {
+            if (ROLE_ADMIN.equals(authority.getAuthority())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether the caller may access the record owned by the given username:
+     * only the owner themselves, or an admin.
+     */
+    private static boolean canAccess(Authentication auth, String ownerUsername) {
+        if (auth == null || !auth.isAuthenticated()) {
+            return false;
+        }
+        return isAdmin(auth) || auth.getName().equals(ownerUsername);
+    }
+
+    private static void requireAccess(Authentication auth, String ownerUsername) {
+        if (!canAccess(auth, ownerUsername)) {
+            throw new AccessDeniedException("Access denied");
+        }
+    }
 
 
     /**
@@ -91,7 +129,9 @@ public class SQLI {
      * <a href="http://localhost:8080/sqli/jdbc/sec?username=joychou">http://localhost:8080/sqli/jdbc/sec?username=joychou</a>
      */
     @RequestMapping("/jdbc/sec")
-    public String jdbc_sqli_sec(@RequestParam("username") String username) {
+    public String jdbc_sqli_sec(@RequestParam("username") String username, Authentication auth) {
+
+        requireAccess(auth, username);
 
         StringBuilder result = new StringBuilder();
         try {
@@ -179,7 +219,8 @@ public class SQLI {
      * <p>select * from users where username = 'joychou' or '1'='1' </p>
      */
     @GetMapping("/mybatis/vuln01")
-    public List<User> mybatisVuln01(@RequestParam("username") String username) {
+    public List<User> mybatisVuln01(@RequestParam("username") String username, Authentication auth) {
+        requireAccess(auth, username);
         return userMapper.findByUserNameVuln01(username);
     }
 
@@ -189,8 +230,19 @@ public class SQLI {
      * <p>select * from users where username like '%joychou' or '1'='1%' </p>
      */
     @GetMapping("/mybatis/vuln02")
-    public List<User> mybatisVuln02(@RequestParam("username") String username) {
-        return userMapper.findByUserNameVuln02(username);
+    public List<User> mybatisVuln02(@RequestParam("username") String username, Authentication auth) {
+        List<User> found = userMapper.findByUserNameVuln02(username);
+        if (isAdmin(auth)) {
+            return found;
+        }
+        // Fuzzy search: non-admin callers only ever see their own record.
+        List<User> own = new ArrayList<>();
+        for (User u : found) {
+            if (canAccess(auth, u.getUsername())) {
+                own.add(u);
+            }
+        }
+        return own;
     }
 
     /**
@@ -219,7 +271,8 @@ public class SQLI {
      * <a href="http://localhost:8080/sqli/mybatis/sec01?username=joychou">http://localhost:8080/sqli/mybatis/sec01?username=joychou</a>
      */
     @GetMapping("/mybatis/sec01")
-    public User mybatisSec01(@RequestParam("username") String username) {
+    public User mybatisSec01(@RequestParam("username") String username, Authentication auth) {
+        requireAccess(auth, username);
         return userMapper.findByUserName(username);
     }
 
@@ -228,8 +281,11 @@ public class SQLI {
      * <a href="http://localhost:8080/sqli/mybatis/sec02?id=1">http://localhost:8080/sqli/mybatis/sec02?id=1</a>
      */
     @GetMapping("/mybatis/sec02")
-    public User mybatisSec02(@RequestParam("id") Integer id) {
-        return userMapper.findById(id);
+    public User mybatisSec02(@RequestParam("id") Integer id, Authentication auth) {
+        User found = userMapper.findById(id);
+        // Same response for "missing" and "not yours" so ids cannot be enumerated.
+        requireAccess(auth, found == null ? null : found.getUsername());
+        return found;
     }
 
 
