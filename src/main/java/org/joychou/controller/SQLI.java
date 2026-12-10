@@ -9,8 +9,13 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.*;
 
+import org.springframework.security.access.AccessDeniedException;
+
 import javax.annotation.Resource;
+import javax.servlet.http.HttpServletRequest;
+import java.security.Principal;
 import java.sql.*;
+import java.util.ArrayList;
 import java.util.List;
 
 
@@ -41,6 +46,28 @@ public class SQLI {
 
     @Resource
     private UserMapper userMapper;
+
+
+    /**
+     * Object-level authorization: a caller may only look up their own record unless they have ROLE_ADMIN.
+     * Fails closed (AccessDeniedException -> 403 via the configured AccessDeniedHandler).
+     */
+    private static boolean isAdmin(HttpServletRequest request) {
+        return request.isUserInRole("ADMIN");
+    }
+
+    private static void authorizeUsername(HttpServletRequest request, String username) {
+        Principal principal = request.getUserPrincipal();
+        if (principal == null) {
+            throw new AccessDeniedException("Authentication required");
+        }
+        if (isAdmin(request)) {
+            return;
+        }
+        if (username == null || !username.equals(principal.getName())) {
+            throw new AccessDeniedException("Not permitted to access this user");
+        }
+    }
 
 
     /**
@@ -93,8 +120,9 @@ public class SQLI {
      * <a href="http://localhost:8080/sqli/jdbc/sec?username=joychou">http://localhost:8080/sqli/jdbc/sec?username=joychou</a>
      */
     @RequestMapping("/jdbc/sec")
-    public String jdbc_sqli_sec(@RequestParam("username") String username) {
+    public String jdbc_sqli_sec(@RequestParam("username") String username, HttpServletRequest request) {
 
+        authorizeUsername(request, username);
         StringBuilder result = new StringBuilder();
         try {
             Class.forName(driver);
@@ -181,7 +209,8 @@ public class SQLI {
      * <p>select * from users where username = 'joychou' or '1'='1' </p>
      */
     @GetMapping("/mybatis/vuln01")
-    public List<User> mybatisVuln01(@RequestParam("username") String username) {
+    public List<User> mybatisVuln01(@RequestParam("username") String username, HttpServletRequest request) {
+        authorizeUsername(request, username);
         return userMapper.findByUserNameVuln01(username);
     }
 
@@ -191,8 +220,20 @@ public class SQLI {
      * <p>select * from users where username like '%joychou' or '1'='1%' </p>
      */
     @GetMapping("/mybatis/vuln02")
-    public List<User> mybatisVuln02(@RequestParam("username") String username) {
-        return userMapper.findByUserNameVuln02(username);
+    public List<User> mybatisVuln02(@RequestParam("username") String username, HttpServletRequest request) {
+        authorizeUsername(request, username);
+        List<User> users = userMapper.findByUserNameVuln02(username);
+        if (isAdmin(request)) {
+            return users;
+        }
+        // LIKE match may return other users whose name contains the term; keep only the caller's own record.
+        List<User> own = new ArrayList<>();
+        for (User u : users) {
+            if (u != null && request.getUserPrincipal().getName().equals(u.getUsername())) {
+                own.add(u);
+            }
+        }
+        return own;
     }
 
     /**
@@ -221,7 +262,8 @@ public class SQLI {
      * <a href="http://localhost:8080/sqli/mybatis/sec01?username=joychou">http://localhost:8080/sqli/mybatis/sec01?username=joychou</a>
      */
     @GetMapping("/mybatis/sec01")
-    public User mybatisSec01(@RequestParam("username") String username) {
+    public User mybatisSec01(@RequestParam("username") String username, HttpServletRequest request) {
+        authorizeUsername(request, username);
         return userMapper.findByUserName(username);
     }
 
@@ -230,8 +272,20 @@ public class SQLI {
      * <a href="http://localhost:8080/sqli/mybatis/sec02?id=1">http://localhost:8080/sqli/mybatis/sec02?id=1</a>
      */
     @GetMapping("/mybatis/sec02")
-    public User mybatisSec02(@RequestParam("id") Integer id) {
-        return userMapper.findById(id);
+    public User mybatisSec02(@RequestParam("id") Integer id, HttpServletRequest request) {
+        Principal principal = request.getUserPrincipal();
+        if (principal == null) {
+            throw new AccessDeniedException("Authentication required");
+        }
+        User user = userMapper.findById(id);
+        if (isAdmin(request)) {
+            return user;
+        }
+        // Non-admins may only read their own record; same 403 for missing and foreign ids (no existence oracle).
+        if (user == null || !principal.getName().equals(user.getUsername())) {
+            throw new AccessDeniedException("Not permitted to access this user");
+        }
+        return user;
     }
 
 
