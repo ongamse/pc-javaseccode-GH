@@ -102,6 +102,42 @@ public class SecurityUtil {
 
 
     /**
+     * Validate a CORS request Origin header value against the safe-domain allowlist.
+     * The value must be a bare origin (http/https scheme, host, optional port; no userinfo,
+     * path, query or fragment) whose host passes {@link #checkURL(String)}. The literal
+     * "null" origin and anything unparsable are rejected.
+     *
+     * @param origin the Origin request header value
+     * @return the canonical origin (scheme://host[:port]) to echo back when allowed; null otherwise
+     */
+    public static String checkCorsOrigin(String origin) {
+        if (origin == null) {
+            return null;
+        }
+        try {
+            URI uri = new URI(origin);
+            String scheme = uri.getScheme();
+            if (!"http".equals(scheme) && !"https".equals(scheme)) {
+                return null;
+            }
+            if (uri.getHost() == null || uri.getUserInfo() != null) {
+                return null;
+            }
+            String path = uri.getRawPath();
+            if ((path != null && !path.isEmpty()) || uri.getRawQuery() != null
+                    || uri.getRawFragment() != null) {
+                return null;
+            }
+            String canonical = scheme + "://" + uri.getHost().toLowerCase()
+                    + (uri.getPort() == -1 ? "" : ":" + uri.getPort());
+            return checkURL(canonical) == null ? null : canonical;
+        } catch (URISyntaxException e) {
+            return null;
+        }
+    }
+
+
+    /**
      * 通过自定义白名单域名处理SSRF漏洞。如果URL范围收敛，强烈建议使用该方案。
      * 这是最简单也最有效的修复方式。因为SSRF都是发起URL请求时造成，大多数场景是图片场景，一般图片的域名都是CDN或者OSS等，所以限定域名白名单即可完成SSRF漏洞修复。
      *
