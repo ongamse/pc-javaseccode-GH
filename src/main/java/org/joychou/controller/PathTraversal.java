@@ -7,10 +7,10 @@ import org.slf4j.LoggerFactory;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 
 @RestController
@@ -40,9 +40,20 @@ public class PathTraversal {
         logger.info("Working directory: " + System.getProperty("user.dir"));
         logger.info("File path: " + imgFile);
 
-        File f = new File(imgFile);
-        if (f.exists() && !f.isDirectory()) {
-            byte[] data = Files.readAllBytes(Paths.get(imgFile));
+        if (imgFile == null || imgFile.indexOf('\0') != -1) {
+            return "File doesn't exist or is not a file.";
+        }
+
+        // Only serve files that stay inside the working directory after
+        // canonicalization (resolves "..", absolute paths and symlinks).
+        Path base = Paths.get(System.getProperty("user.dir")).toRealPath();
+        Path resolved = base.resolve(imgFile).normalize();
+        if (!resolved.startsWith(base) || !Files.exists(resolved)) {
+            return "File doesn't exist or is not a file.";
+        }
+        Path real = resolved.toRealPath();
+        if (real.startsWith(base) && Files.isRegularFile(real)) {
+            byte[] data = Files.readAllBytes(real);
             return new String(Base64.encodeBase64(data));
         } else {
             return "File doesn't exist or is not a file.";

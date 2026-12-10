@@ -5,10 +5,12 @@ import org.joychou.security.SecurityUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.util.HtmlUtils;
 
 import javax.servlet.http.HttpServletResponse;
 import java.io.IOException;
-import java.net.URL;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -100,21 +102,38 @@ public class URLWhiteList {
 
         logger.info("url:  " + url);
 
-        if (!SecurityUtil.isHttp(url)) {
+        if (url == null || !SecurityUtil.isHttp(url)) {
             return;
         }
 
-        URL u = new URL(url);
-        String host = u.getHost();
-        logger.info("host:  " + host);
+        // java.net.URI is strict (rejects backslashes etc.), so the host it reports is the
+        // host a browser will follow. Any unparsable url is rejected.
+        URI uri;
+        try {
+            uri = new URI(url);
+        } catch (URISyntaxException e) {
+            res.sendError(HttpServletResponse.SC_FORBIDDEN, "url forbidden");
+            return;
+        }
 
-        // endsWith .
+        String scheme = uri.getScheme();
+        String host = uri.getHost();
+        if (host == null || scheme == null
+                || !(scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https"))) {
+            res.sendError(HttpServletResponse.SC_FORBIDDEN, "url forbidden");
+            return;
+        }
+        host = host.toLowerCase();
+
+        // Exact host match or a subdomain of a whitelisted domain (endsWith ".")
         for (String domain : domainwhitelist) {
-            if (host.endsWith("." + domain)) {
-                res.sendRedirect(url);
+            if (host.equals(domain) || host.endsWith("." + domain)) {
+                res.sendRedirect(uri.toASCIIString());
+                return;
             }
         }
 
+        res.sendError(HttpServletResponse.SC_FORBIDDEN, "url forbidden");
     }
 
 
@@ -135,9 +154,9 @@ public class URLWhiteList {
 
         for (String whiteHost: whiteDomainlists){
             if (whiteHost.startsWith(".") && host.endsWith(whiteHost)) {
-                return url;
+                return HtmlUtils.htmlEscape(url);
             } else if (!whiteHost.startsWith(".") && host.equals(whiteHost)) {
-                return url;
+                return HtmlUtils.htmlEscape(url);
             }
         }
 

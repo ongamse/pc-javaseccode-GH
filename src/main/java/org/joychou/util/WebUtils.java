@@ -5,7 +5,8 @@ import javax.servlet.http.HttpServletRequest;
 import java.io.*;
 
 import com.google.common.base.Preconditions;
-import org.springframework.web.util.HtmlUtils;
+
+import java.util.regex.Pattern;
 
 public class WebUtils {
 
@@ -27,8 +28,36 @@ public class WebUtils {
     }
 
 
+    // A JSONP callback must be a plain (dotted) JavaScript identifier.
+    private static final Pattern JSONP_CALLBACK_PATTERN = Pattern.compile("^[A-Za-z0-9_.$]{1,128}$");
+
+    public static boolean isValidJsonpCallback(String callback) {
+        return callback != null && JSONP_CALLBACK_PATTERN.matcher(callback).matches();
+    }
+
+    /**
+     * Remove CR, LF and every other ISO control character from a request-derived value
+     * so it cannot split the HTTP response when written to a header. Null stays null.
+     */
+    public static String sanitizeHeaderValue(String value) {
+        if (value == null) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (!Character.isISOControl(c)) {
+                sb.append(c);
+            }
+        }
+        return sb.toString();
+    }
+
     public static String json2Jsonp(String callback, String jsonStr) {
-        return HtmlUtils.htmlEscape(callback) + "(" + jsonStr + ")";
+        if (!isValidJsonpCallback(callback)) {
+            return "error";
+        }
+        return callback + "(" + jsonStr + ")";
     }
 
 
