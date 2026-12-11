@@ -7,6 +7,10 @@ import org.joychou.security.SecurityUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
@@ -46,6 +50,27 @@ public class SQLI {
 
     @Resource
     private UserMapper userMapper;
+
+
+    /**
+     * Object-level authorization: a caller may only look up the record of the authenticated principal.
+     * Users with ROLE_ADMIN may look up any username. Fails closed (403 via Spring Security) otherwise.
+     */
+    private static void requireOwnerOrAdmin(String username) {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated() || username == null) {
+            throw new AccessDeniedException("Access denied");
+        }
+        if (username.equals(auth.getName())) {
+            return;
+        }
+        for (GrantedAuthority authority : auth.getAuthorities()) {
+            if ("ROLE_ADMIN".equals(authority.getAuthority())) {
+                return;
+            }
+        }
+        throw new AccessDeniedException("Access denied");
+    }
 
 
     /**
@@ -99,6 +124,7 @@ public class SQLI {
      */
     @RequestMapping("/jdbc/sec")
     public String jdbc_sqli_sec(@RequestParam("username") String username) {
+        requireOwnerOrAdmin(username);
 
         StringBuilder result = new StringBuilder();
         try {
@@ -187,6 +213,7 @@ public class SQLI {
      */
     @GetMapping("/mybatis/vuln01")
     public List<User> mybatisVuln01(@RequestParam("username") String username) {
+        requireOwnerOrAdmin(username);
         return userMapper.findByUserNameVuln01(username);
     }
 
@@ -197,6 +224,7 @@ public class SQLI {
      */
     @GetMapping("/mybatis/vuln02")
     public List<User> mybatisVuln02(@RequestParam("username") String username) {
+        requireOwnerOrAdmin(username);
         return userMapper.findByUserNameVuln02(username);
     }
 
@@ -224,6 +252,7 @@ public class SQLI {
      */
     @GetMapping("/mybatis/sec01")
     public User mybatisSec01(@RequestParam("username") String username) {
+        requireOwnerOrAdmin(username);
         return userMapper.findByUserName(username);
     }
 
