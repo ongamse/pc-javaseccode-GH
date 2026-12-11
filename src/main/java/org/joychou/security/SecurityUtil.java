@@ -11,6 +11,10 @@ import java.io.UnsupportedEncodingException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URLDecoder;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.regex.Pattern;
 
@@ -196,6 +200,35 @@ public class SecurityUtil {
         }
 
         return filepath;
+    }
+
+
+    /**
+     * Resolve a user supplied path against a base directory and make sure the result
+     * stays inside that base directory (canonicalized, symlinks included when the target exists).
+     *
+     * @param baseDir  trusted base directory
+     * @param userPath untrusted path or file name
+     * @return the normalized absolute path inside baseDir; illegal path returns null
+     */
+    public static Path resolveInBaseDir(String baseDir, String userPath) {
+        if (baseDir == null || userPath == null) {
+            return null;
+        }
+        try {
+            Path base = Paths.get(baseDir).toAbsolutePath().normalize();
+            Path target = base.resolve(userPath).normalize();
+            if (!target.startsWith(base)) {
+                return null;
+            }
+            if (Files.exists(target) && !target.toRealPath().startsWith(base.toRealPath())) {
+                return null;
+            }
+            return target;
+        } catch (InvalidPathException | IOException e) {
+            logger.info("Illegal path: " + e.toString());
+            return null;
+        }
     }
 
 
