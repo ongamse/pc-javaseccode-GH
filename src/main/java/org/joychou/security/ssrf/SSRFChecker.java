@@ -1,6 +1,7 @@
 package org.joychou.security.ssrf;
 
 import java.net.HttpURLConnection;
+import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.URL;
@@ -132,6 +133,11 @@ public class SSRFChecker {
             return true;
         }
 
+        // SubnetUtils only understands IPv4, so IPv6 literals are checked separately (fail closed).
+        if (strIP.indexOf(':') >= 0) {
+            return isInternalIpv6(strIP);
+        }
+
         ArrayList<String> blackSubnets = WebConfig.getSsrfBlockIps();
         for (String subnet : blackSubnets) {
             SubnetUtils utils = new SubnetUtils(subnet);
@@ -143,6 +149,55 @@ public class SSRFChecker {
 
         return false;
 
+    }
+
+
+    /**
+     * Check an IPv6 literal (or IPv4-mapped literal). Loopback, unspecified, link-local,
+     * site-local, unique-local (fc00::/7) and multicast addresses are internal.
+     * An unparsable literal is treated as internal (fail closed).
+     */
+    private static boolean isInternalIpv6(String ip) {
+        try {
+            // The string contains ':', so no DNS lookup is performed here.
+            InetAddress address = InetAddress.getByName(ip);
+            if (address instanceof Inet4Address) {
+                return isInternalIp(address.getHostAddress());
+            }
+            byte[] raw = address.getAddress();
+            return address.isAnyLocalAddress() || address.isLoopbackAddress()
+                    || address.isLinkLocalAddress() || address.isSiteLocalAddress()
+                    || address.isMulticastAddress() || (raw[0] & 0xfe) == 0xfc;
+        } catch (Exception e) {
+            logger.error("[-] SSRF check failed. Illegal IPv6: " + e.getMessage());
+            return true;
+        }
+    }
+
+
+    /**
+     * Resolve a host name and check every resolved address. Unresolvable or empty host is
+     * treated as internal (fail closed).
+     *
+     * @return true if the host is empty, cannot be resolved, or resolves to any internal address.
+     */
+    public static boolean isInternalHost(String host) {
+        if (StringUtils.isEmpty(host)) {
+            return true;
+        }
+        try {
+            for (InetAddress address : InetAddress.getAllByName(host)) {
+                if (address.isAnyLocalAddress() || address.isLoopbackAddress()
+                        || address.isLinkLocalAddress() || address.isSiteLocalAddress()
+                        || address.isMulticastAddress() || isInternalIp(address.getHostAddress())) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (Exception e) {
+            logger.error("[-] SSRF check failed. Cannot resolve host: " + e.getMessage());
+            return true;
+        }
     }
 
 

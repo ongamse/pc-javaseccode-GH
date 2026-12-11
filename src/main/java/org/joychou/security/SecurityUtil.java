@@ -11,13 +11,23 @@ import java.io.UnsupportedEncodingException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URLDecoder;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 
 public class SecurityUtil {
 
     private static final Pattern FILTER_PATTERN = Pattern.compile("^[a-zA-Z0-9_/\\.-]+$");
+    private static final Pattern CMD_ARG_PATTERN = Pattern.compile("^[a-zA-Z0-9_/.=-]+$");
+    private static final Set<String> ALLOWED_COMMANDS = new HashSet<>(
+            Arrays.asList("whoami", "id", "date", "hostname", "uname", "pwd", "uptime", "ls"));
     private static Logger logger = LoggerFactory.getLogger(SecurityUtil.class);
 
 
@@ -199,12 +209,66 @@ public class SecurityUtil {
     }
 
 
+    /**
+     * Resolve a user supplied path against a base directory and make sure the result
+     * stays inside that base directory (canonicalized, symlinks included when the target exists).
+     *
+     * @param baseDir  trusted base directory
+     * @param userPath untrusted path or file name
+     * @return the normalized absolute path inside baseDir; illegal path returns null
+     */
+    public static Path resolveInBaseDir(String baseDir, String userPath) {
+        if (baseDir == null || userPath == null) {
+            return null;
+        }
+        try {
+            Path base = Paths.get(baseDir).toAbsolutePath().normalize();
+            Path target = base.resolve(userPath).normalize();
+            if (!target.startsWith(base)) {
+                return null;
+            }
+            if (Files.exists(target) && !target.toRealPath().startsWith(base.toRealPath())) {
+                return null;
+            }
+            return target;
+        } catch (InvalidPathException | IOException e) {
+            logger.info("Illegal path: " + e.toString());
+            return null;
+        }
+    }
+
+
     public static String cmdFilter(String input) {
-        if (!FILTER_PATTERN.matcher(input).matches()) {
+        if (input == null || !FILTER_PATTERN.matcher(input).matches()) {
             return null;
         }
 
         return input;
+    }
+
+
+    /**
+     * Parse a user supplied command line into an argv array, accepting only allowlisted
+     * executables with plain-character arguments. The result must be executed WITHOUT a shell
+     * (Runtime.exec(String[]) / ProcessBuilder(argv)).
+     *
+     * @param cmd untrusted command line, e.g. "ls -la /tmp"
+     * @return argv array; null if the executable is not allowlisted or any argument is unsafe
+     */
+    public static String[] parseAllowedCommand(String cmd) {
+        if (cmd == null || cmd.trim().isEmpty()) {
+            return null;
+        }
+        String[] argv = cmd.trim().split("\\s+");
+        if (!ALLOWED_COMMANDS.contains(argv[0])) {
+            return null;
+        }
+        for (int i = 1; i < argv.length; i++) {
+            if (!CMD_ARG_PATTERN.matcher(argv[i]).matches()) {
+                return null;
+            }
+        }
+        return argv;
     }
 
 
@@ -247,6 +311,71 @@ public class SecurityUtil {
         }
 
         return sb.toString();
+    }
+
+    /**
+     * Remove CR, LF and all other ISO control characters (including DEL) from a value that is
+     * going to be placed in an HTTP response header, to prevent header injection / response splitting.
+     *
+     * @param value header value, may be null
+     * @return the value without control characters; null if the input is null
+     */
+    public static String sanitizeHeaderValue(String value) {
+        if (value == null) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            if (!Character.isISOControl(ch)) {
+                sb.append(ch);
+            }
+        }
+        return sb.toString();
+    }
+
+    /**
+     * Validate a user supplied redirect target. Only two kinds of targets are accepted:
+     * <ul>
+     *   <li>a same-site absolute path such as <code>/foo/bar?x=1</code> (no <code>//host</code>,
+     *   <code>/\host</code>, backslashes, whitespace or control characters);</li>
+     *   <li>an absolute http/https URL accepted by {@link #checkURL(String)} (safe-domain allowlist).</li>
+     * </ul>
+     *
+     * @param url the redirect target
+     * @return the original url when it is safe to redirect to; null otherwise
+     */
+    public static String checkRedirectURL(String url) {
+        if (url == null || url.isEmpty()) {
+            return null;
+        }
+
+        // Reject whitespace, control characters and backslashes, which browsers may normalize
+        // into path separators (e.g. "/\evil.com", "http://evil.com\@good.com").
+        for (int i = 0; i < url.length(); i++) {
+            char ch = url.charAt(i);
+            if (Character.isISOControl(ch) || Character.isWhitespace(ch) || ch == '\\') {
+                return null;
+            }
+        }
+
+        if (url.charAt(0) == '/') {
+            // "//host" is a scheme-relative URL pointing to another host.
+            if (url.length() > 1 && url.charAt(1) == '/') {
+                return null;
+            }
+            try {
+                URI uri = new URI(url);
+                if (uri.getScheme() != null || uri.getRawAuthority() != null) {
+                    return null;
+                }
+            } catch (URISyntaxException e) {
+                return null;
+            }
+            return url;
+        }
+
+        return checkURL(url);
     }
 
     public static void main(String[] args) {

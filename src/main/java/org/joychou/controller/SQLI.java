@@ -7,11 +7,18 @@ import org.joychou.security.SecurityUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
 import java.sql.*;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 
 /**
@@ -30,6 +37,8 @@ public class SQLI {
     // com.mysql.jdbc.Driver is deprecated. Change to com.mysql.cj.jdbc.Driver.
     private static final String driver = "com.mysql.cj.jdbc.Driver";
 
+    private static final Set<String> ORDER_BY_COLUMNS = new HashSet<>(Arrays.asList("id", "username", "password"));
+
     @Value("${spring.datasource.url}")
     private String url;
 
@@ -41,6 +50,27 @@ public class SQLI {
 
     @Resource
     private UserMapper userMapper;
+
+
+    /**
+     * Object-level authorization: a caller may only look up the record of the authenticated principal.
+     * Users with ROLE_ADMIN may look up any username. Fails closed (403 via Spring Security) otherwise.
+     */
+    private static void requireOwnerOrAdmin(String username) {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated() || username == null) {
+            throw new AccessDeniedException("Access denied");
+        }
+        if (username.equals(auth.getName())) {
+            return;
+        }
+        for (GrantedAuthority authority : auth.getAuthorities()) {
+            if ("ROLE_ADMIN".equals(authority.getAuthority())) {
+                return;
+            }
+        }
+        throw new AccessDeniedException("Access denied");
+    }
 
 
     /**
@@ -61,10 +91,11 @@ public class SQLI {
                 System.out.println("Connect to database successfully.");
 
             // sqli vuln code
-            Statement statement = con.createStatement();
-            String sql = "select * from users where username = '" + username + "'";
-            logger.info(sql);
-            ResultSet rs = statement.executeQuery(sql);
+            String sql = "select * from users where username = ?";
+            PreparedStatement statement = con.prepareStatement(sql);
+            statement.setString(1, username);
+            logger.info(statement.toString());
+            ResultSet rs = statement.executeQuery();
 
             while (rs.next()) {
                 String res_name = rs.getString("username");
@@ -93,6 +124,7 @@ public class SQLI {
      */
     @RequestMapping("/jdbc/sec")
     public String jdbc_sqli_sec(@RequestParam("username") String username) {
+        requireOwnerOrAdmin(username);
 
         StringBuilder result = new StringBuilder();
         try {
@@ -146,8 +178,9 @@ public class SQLI {
             if (!con.isClosed())
                 System.out.println("Connecting to Database successfully.");
 
-            String sql = "select * from users where username = '" + username + "'";
+            String sql = "select * from users where username = ?";
             PreparedStatement st = con.prepareStatement(sql);
+            st.setString(1, username);
 
             logger.info(st.toString());
             ResultSet rs = st.executeQuery();
@@ -180,6 +213,7 @@ public class SQLI {
      */
     @GetMapping("/mybatis/vuln01")
     public List<User> mybatisVuln01(@RequestParam("username") String username) {
+        requireOwnerOrAdmin(username);
         return userMapper.findByUserNameVuln01(username);
     }
 
@@ -190,6 +224,7 @@ public class SQLI {
      */
     @GetMapping("/mybatis/vuln02")
     public List<User> mybatisVuln02(@RequestParam("username") String username) {
+        requireOwnerOrAdmin(username);
         return userMapper.findByUserNameVuln02(username);
     }
 
@@ -200,7 +235,14 @@ public class SQLI {
      */
     @GetMapping("/mybatis/orderby/vuln03")
     public List<User> mybatisVuln03(@RequestParam("sort") String sort) {
-        return userMapper.findByUserNameVuln03(sort);
+        return userMapper.findByUserNameVuln03(allowedOrderColumn(sort));
+    }
+
+    /**
+     * Allowlist of columns that may be used in ORDER BY. Returns null (no ordering) for anything else.
+     */
+    private static String allowedOrderColumn(String sort) {
+        return sort != null && ORDER_BY_COLUMNS.contains(sort) ? sort : null;
     }
 
 
@@ -210,6 +252,7 @@ public class SQLI {
      */
     @GetMapping("/mybatis/sec01")
     public User mybatisSec01(@RequestParam("username") String username) {
+        requireOwnerOrAdmin(username);
         return userMapper.findByUserName(username);
     }
 
@@ -239,7 +282,7 @@ public class SQLI {
      */
     @GetMapping("/mybatis/orderby/sec04")
     public List<User> mybatisOrderBySec04(@RequestParam("sort") String sort) {
-        return userMapper.findByUserNameVuln03(SecurityUtil.sqlFilter(sort));
+        return userMapper.findByUserNameVuln03(allowedOrderColumn(SecurityUtil.sqlFilter(sort)));
     }
 
 }

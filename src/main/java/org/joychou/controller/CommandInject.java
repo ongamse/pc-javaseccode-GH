@@ -9,14 +9,17 @@ import org.springframework.web.bind.annotation.RestController;
 
 import javax.servlet.http.HttpServletRequest;
 import java.io.IOException;
+import java.util.regex.Pattern;
 
 @RestController
 public class CommandInject {
 
+    private static final Pattern HOST_PATTERN = Pattern.compile("^[a-zA-Z0-9.-]+(:[0-9]{1,5})?$");
+
     protected final Logger logger = LoggerFactory.getLogger(this.getClass());
 
     /**
-     * http://localhost:8080/codeinject?filepath=/tmp;cat /etc/passwd
+     * http://localhost:8080/codeinject?filepath=/tmp
      *
      * @param filepath filepath
      * @return result
@@ -24,7 +27,12 @@ public class CommandInject {
     @GetMapping("/codeinject")
     public String codeInject(String filepath) throws IOException {
 
-        String[] cmdList = new String[]{"sh", "-c", "ls -la " + filepath};
+        String filterFilePath = SecurityUtil.cmdFilter(filepath);
+        if (null == filterFilePath) {
+            return "Bad boy. I got u.";
+        }
+        // No shell: the path is a single argv element, "--" stops option parsing.
+        String[] cmdList = new String[]{"ls", "-la", "--", filterFilePath};
         ProcessBuilder builder = new ProcessBuilder(cmdList);
         builder.redirectErrorStream(true);
         Process process = builder.start();
@@ -33,7 +41,7 @@ public class CommandInject {
 
     /**
      * Host Injection
-     * Host: hacked by joychou;cat /etc/passwd
+     * Host: localhost:8080
      * http://localhost:8080/codeinject/host
      */
     @GetMapping("/codeinject/host")
@@ -41,7 +49,13 @@ public class CommandInject {
 
         String host = request.getHeader("host");
         logger.info(host);
-        String[] cmdList = new String[]{"sh", "-c", "curl " + host};
+        // Only plain host[:port] values whose host is on the safe-domain list are fetched.
+        if (host == null || !HOST_PATTERN.matcher(host).matches()
+                || null == SecurityUtil.checkURL("http://" + host)) {
+            return "Bad boy. I got u.";
+        }
+        // No shell: the host is a single argv element, "--" stops option parsing.
+        String[] cmdList = new String[]{"curl", "--", host};
         ProcessBuilder builder = new ProcessBuilder(cmdList);
         builder.redirectErrorStream(true);
         Process process = builder.start();
@@ -54,7 +68,7 @@ public class CommandInject {
         if (null == filterFilePath) {
             return "Bad boy. I got u.";
         }
-        String[] cmdList = new String[]{"sh", "-c", "ls -la " + filterFilePath};
+        String[] cmdList = new String[]{"ls", "-la", "--", filterFilePath};
         ProcessBuilder builder = new ProcessBuilder(cmdList);
         builder.redirectErrorStream(true);
         Process process = builder.start();
