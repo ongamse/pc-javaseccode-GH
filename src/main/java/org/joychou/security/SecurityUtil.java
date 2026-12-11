@@ -334,6 +334,50 @@ public class SecurityUtil {
         return sb.toString();
     }
 
+    /**
+     * Validate a user supplied redirect target. Only two kinds of targets are accepted:
+     * <ul>
+     *   <li>a same-site absolute path such as <code>/foo/bar?x=1</code> (no <code>//host</code>,
+     *   <code>/\host</code>, backslashes, whitespace or control characters);</li>
+     *   <li>an absolute http/https URL accepted by {@link #checkURL(String)} (safe-domain allowlist).</li>
+     * </ul>
+     *
+     * @param url the redirect target
+     * @return the original url when it is safe to redirect to; null otherwise
+     */
+    public static String checkRedirectURL(String url) {
+        if (url == null || url.isEmpty()) {
+            return null;
+        }
+
+        // Reject whitespace, control characters and backslashes, which browsers may normalize
+        // into path separators (e.g. "/\evil.com", "http://evil.com\@good.com").
+        for (int i = 0; i < url.length(); i++) {
+            char ch = url.charAt(i);
+            if (Character.isISOControl(ch) || Character.isWhitespace(ch) || ch == '\\') {
+                return null;
+            }
+        }
+
+        if (url.charAt(0) == '/') {
+            // "//host" is a scheme-relative URL pointing to another host.
+            if (url.length() > 1 && url.charAt(1) == '/') {
+                return null;
+            }
+            try {
+                URI uri = new URI(url);
+                if (uri.getScheme() != null || uri.getRawAuthority() != null) {
+                    return null;
+                }
+            } catch (URISyntaxException e) {
+                return null;
+            }
+            return url;
+        }
+
+        return checkURL(url);
+    }
+
     public static void main(String[] args) {
     }
 

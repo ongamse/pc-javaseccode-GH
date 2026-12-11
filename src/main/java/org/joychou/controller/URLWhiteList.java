@@ -105,14 +105,22 @@ public class URLWhiteList {
             return;
         }
 
-        URL u = new URL(url);
+        // Reject backslash / control-character tricks and non-allowlisted hosts before redirecting.
+        String safeUrl = SecurityUtil.checkRedirectURL(url);
+        if (safeUrl == null) {
+            res.sendError(HttpServletResponse.SC_FORBIDDEN, "url forbidden");
+            return;
+        }
+
+        URL u = new URL(safeUrl);
         String host = u.getHost();
         logger.info("host:  " + host);
 
         // endsWith .
         for (String domain : domainwhitelist) {
             if (host.endsWith("." + domain)) {
-                res.sendRedirect(url);
+                res.sendRedirect(safeUrl);
+                return;
             }
         }
 
