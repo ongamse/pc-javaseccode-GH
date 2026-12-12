@@ -12,12 +12,17 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URLDecoder;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 
 public class SecurityUtil {
 
     private static final Pattern FILTER_PATTERN = Pattern.compile("^[a-zA-Z0-9_/\\.-]+$");
+    private static final Set<String> ALLOWED_COMMANDS = new HashSet<>(
+            Arrays.asList("whoami", "id", "date", "hostname", "uname", "pwd", "uptime"));
     private static Logger logger = LoggerFactory.getLogger(SecurityUtil.class);
 
 
@@ -102,6 +107,72 @@ public class SecurityUtil {
 
 
     /**
+     * Strict check for a user supplied url that is used as a redirect target. On top of
+     * {@link #checkURL(String)} (scheme + safe/block domain config) it rejects every url that different
+     * parsers could read differently: control characters, whitespace, backslashes, user info ('@'),
+     * and urls where <code>java.net.URI</code> and <code>java.net.URL</code> disagree on the host.
+     *
+     * @param url the redirect target to check
+     * @return the original url if it is a safe redirect target; null otherwise
+     */
+    public static String checkRedirectURL(String url) {
+        if (url == null || url.isEmpty()) {
+            return null;
+        }
+        for (int i = 0; i < url.length(); i++) {
+            char c = url.charAt(i);
+            if (c <= 0x20 || c == 0x7f || c == '\\') {
+                return null;
+            }
+        }
+        if (checkURL(url) == null) {
+            return null;
+        }
+        try {
+            URI uri = new URI(url);
+            String uriHost = uri.getHost();
+            if (uriHost == null || uri.getUserInfo() != null) {
+                return null;
+            }
+            String urlHost = new java.net.URL(url).getHost();
+            if (!uriHost.equalsIgnoreCase(urlHost)) {
+                return null;
+            }
+            return url;
+        } catch (URISyntaxException | java.net.MalformedURLException e) {
+            return null;
+        }
+    }
+
+
+    /**
+     * Check a browser supplied <code>Origin</code> header against the safe domain allowlist
+     * (url/url_safe_domain.xml) before it may be echoed in <code>Access-Control-Allow-Origin</code>.
+     * Uses the strict {@link #checkRedirectURL(String)} parsing and additionally requires a bare origin
+     * (scheme://host[:port]) without path, query or fragment.
+     *
+     * @param origin the value of the Origin request header
+     * @return the original origin if it is trusted; null otherwise (including null / "null" origins)
+     */
+    public static String checkCorsOrigin(String origin) {
+        if (checkRedirectURL(origin) == null) {
+            return null;
+        }
+        try {
+            URI uri = new URI(origin);
+            String path = uri.getRawPath();
+            if ((path != null && !path.isEmpty()) || uri.getRawQuery() != null
+                    || uri.getRawFragment() != null) {
+                return null;
+            }
+            return origin;
+        } catch (URISyntaxException e) {
+            return null;
+        }
+    }
+
+
+    /**
      * 通过自定义白名单域名处理SSRF漏洞。如果URL范围收敛，强烈建议使用该方案。
      * 这是最简单也最有效的修复方式。因为SSRF都是发起URL请求时造成，大多数场景是图片场景，一般图片的域名都是CDN或者OSS等，所以限定域名白名单即可完成SSRF漏洞修复。
      *
@@ -148,6 +219,53 @@ public class SecurityUtil {
         }
         return !SSRFChecker.isInternalIpByUrl(url);
     }
+
+    /**
+     * Check that a url is safe to be requested by the server: it must be http/https and its host must
+     * resolve to a non-internal IP (see <code>blockips</code> in url/ssrf_safe_domain.xml). Fail closed:
+     * any parsing or resolving problem (including IPv6 literals that the IPv4 block list cannot evaluate)
+     * is treated as unsafe. Callers must also disable automatic redirects, otherwise a redirect can
+     * point to an internal address after this check.
+     *
+     * @param url The url that needs to check.
+     * @return Safe url returns true. Dangerous url returns false.
+     */
+    public static boolean isSafeRemoteUrl(String url) {
+        if (url == null || !isHttp(url)) {
+            return false;
+        }
+        try {
+            return checkSSRFWithoutRedirect(url);
+        } catch (Exception e) {
+            logger.error("SSRF check failed: " + e.toString());
+            return false;
+        }
+    }
+
+
+    /**
+     * Check that the host of a JDBC url (jdbc:subprotocol://host[:port]/...) is a single, syntactically
+     * valid host name or IP that does not resolve to an internal address.
+     *
+     * @param jdbcUrl the jdbc url that needs to check.
+     * @return Safe jdbc url returns true. Dangerous url returns false.
+     */
+    public static boolean isSafeJdbcUrl(String jdbcUrl) {
+        if (jdbcUrl == null || !jdbcUrl.startsWith("jdbc:")) {
+            return false;
+        }
+        try {
+            URI uri = new URI(jdbcUrl.substring("jdbc:".length()));
+            String host = uri.getHost();
+            if (host == null || !host.matches("^[a-zA-Z0-9.-]+$")) {
+                return false;
+            }
+            return isSafeRemoteUrl("http://" + host);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
 
     /**
      * Check ssrf by hook socket. Start socket hook.
@@ -200,11 +318,36 @@ public class SecurityUtil {
 
 
     public static String cmdFilter(String input) {
-        if (!FILTER_PATTERN.matcher(input).matches()) {
+        if (input == null || !FILTER_PATTERN.matcher(input).matches()) {
             return null;
         }
 
         return input;
+    }
+
+
+    /**
+     * Parse a user supplied command line into an argv array. The command name must be in a fixed
+     * allowlist and every argument must pass {@link #cmdFilter(String)} and must not look like an option.
+     * The result must be executed without a shell (Runtime.exec(String[]) / ProcessBuilder(argv)).
+     *
+     * @param cmd user supplied command line
+     * @return argv array, or null if the command is not allowed
+     */
+    public static String[] cmdAllowlist(String cmd) {
+        if (cmd == null) {
+            return null;
+        }
+        String[] argv = cmd.trim().split("\\s+");
+        if (!ALLOWED_COMMANDS.contains(argv[0])) {
+            return null;
+        }
+        for (int i = 1; i < argv.length; i++) {
+            if (argv[i].startsWith("-") || cmdFilter(argv[i]) == null) {
+                return null;
+            }
+        }
+        return argv;
     }
 
 
