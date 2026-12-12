@@ -42,6 +42,42 @@ public class WebUtils {
     }
 
 
+    /**
+     * Whether the value contains CR, LF or any other control character (incl. DEL), which must never
+     * reach an HTTP header or cookie value (header injection / response splitting).
+     */
+    public static boolean hasControlChars(String value) {
+        if (value == null) {
+            return false;
+        }
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c < 0x20 || c == 0x7f) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Remove CR, LF and any other control characters from a value that is placed in an HTTP header or
+     * cookie value. Null stays null.
+     */
+    public static String sanitizeHeaderValue(String value) {
+        if (value == null || !hasControlChars(value)) {
+            return value;
+        }
+        StringBuilder sb = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c >= 0x20 && c != 0x7f) {
+                sb.append(c);
+            }
+        }
+        return sb.toString();
+    }
+
+
     public static String getFileExtension(String fullName) {
         Preconditions.checkNotNull(fullName);
         String fileName = (new File(fullName)).getName();

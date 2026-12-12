@@ -124,7 +124,8 @@ public class SSRF {
             // http/https only, non-internal host, redirects not followed
             HttpURLConnection conn = HttpUtils.openSafeConnection(url);
 
-            String downLoadImgFileName = WebUtils.getNameWithoutExtension(url) + "." + WebUtils.getFileExtension(url);
+            String downLoadImgFileName = WebUtils.sanitizeHeaderValue(
+                    WebUtils.getNameWithoutExtension(url) + "." + WebUtils.getFileExtension(url));
             // download
             response.setHeader("content-disposition", "attachment;fileName=" + downLoadImgFileName);
 
