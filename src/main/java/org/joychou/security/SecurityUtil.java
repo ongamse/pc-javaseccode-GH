@@ -155,6 +155,53 @@ public class SecurityUtil {
     }
 
     /**
+     * Check that a url is safe to be requested by the server: it must be http/https and its host must
+     * resolve to a non-internal IP (see <code>blockips</code> in url/ssrf_safe_domain.xml). Fail closed:
+     * any parsing or resolving problem (including IPv6 literals that the IPv4 block list cannot evaluate)
+     * is treated as unsafe. Callers must also disable automatic redirects, otherwise a redirect can
+     * point to an internal address after this check.
+     *
+     * @param url The url that needs to check.
+     * @return Safe url returns true. Dangerous url returns false.
+     */
+    public static boolean isSafeRemoteUrl(String url) {
+        if (url == null || !isHttp(url)) {
+            return false;
+        }
+        try {
+            return checkSSRFWithoutRedirect(url);
+        } catch (Exception e) {
+            logger.error("SSRF check failed: " + e.toString());
+            return false;
+        }
+    }
+
+
+    /**
+     * Check that the host of a JDBC url (jdbc:subprotocol://host[:port]/...) is a single, syntactically
+     * valid host name or IP that does not resolve to an internal address.
+     *
+     * @param jdbcUrl the jdbc url that needs to check.
+     * @return Safe jdbc url returns true. Dangerous url returns false.
+     */
+    public static boolean isSafeJdbcUrl(String jdbcUrl) {
+        if (jdbcUrl == null || !jdbcUrl.startsWith("jdbc:")) {
+            return false;
+        }
+        try {
+            URI uri = new URI(jdbcUrl.substring("jdbc:".length()));
+            String host = uri.getHost();
+            if (host == null || !host.matches("^[a-zA-Z0-9.-]+$")) {
+                return false;
+            }
+            return isSafeRemoteUrl("http://" + host);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+
+    /**
      * Check ssrf by hook socket. Start socket hook.
      *
      * @author liergou @ 2020-04-04 02:15
