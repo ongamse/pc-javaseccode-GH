@@ -111,7 +111,13 @@ public class URLWhiteList {
         // endsWith .
         for (String domain : domainwhitelist) {
             if (host.endsWith("." + domain)) {
-                res.sendRedirect(url);
+                // The whitelist check above is intentionally bypassable (demo), but the redirect
+                // target itself must still pass the strict, parser-differential-safe check.
+                String safeUrl = SecurityUtil.checkRedirectURL(url);
+                if (safeUrl != null) {
+                    res.sendRedirect(safeUrl);
+                }
+                return;
             }
         }
 
