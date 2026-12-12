@@ -146,6 +146,33 @@ public class SecurityUtil {
 
 
     /**
+     * Check a browser supplied <code>Origin</code> header against the safe domain allowlist
+     * (url/url_safe_domain.xml) before it may be echoed in <code>Access-Control-Allow-Origin</code>.
+     * Uses the strict {@link #checkRedirectURL(String)} parsing and additionally requires a bare origin
+     * (scheme://host[:port]) without path, query or fragment.
+     *
+     * @param origin the value of the Origin request header
+     * @return the original origin if it is trusted; null otherwise (including null / "null" origins)
+     */
+    public static String checkCorsOrigin(String origin) {
+        if (checkRedirectURL(origin) == null) {
+            return null;
+        }
+        try {
+            URI uri = new URI(origin);
+            String path = uri.getRawPath();
+            if ((path != null && !path.isEmpty()) || uri.getRawQuery() != null
+                    || uri.getRawFragment() != null) {
+                return null;
+            }
+            return origin;
+        } catch (URISyntaxException e) {
+            return null;
+        }
+    }
+
+
+    /**
      * 通过自定义白名单域名处理SSRF漏洞。如果URL范围收敛，强烈建议使用该方案。
      * 这是最简单也最有效的修复方式。因为SSRF都是发起URL请求时造成，大多数场景是图片场景，一般图片的域名都是CDN或者OSS等，所以限定域名白名单即可完成SSRF漏洞修复。
      *
