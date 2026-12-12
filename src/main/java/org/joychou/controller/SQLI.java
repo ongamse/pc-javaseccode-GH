@@ -7,6 +7,9 @@ import org.joychou.security.SecurityUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
@@ -42,6 +45,22 @@ public class SQLI {
     @Resource
     private UserMapper userMapper;
 
+
+    /**
+     * Object-level authorization for user lookups: a caller may only reference
+     * their own username unless they hold ROLE_ADMIN. Fails closed (access denied).
+     */
+    private static void checkUserAccess(String requestedUsername) {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated() || auth.getName() == null) {
+            throw new AccessDeniedException("Access denied");
+        }
+        boolean isAdmin = auth.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
+        if (!isAdmin && !auth.getName().equals(requestedUsername)) {
+            throw new AccessDeniedException("Access denied");
+        }
+    }
 
     /**
      * <p>Sql injection jbdc vuln code.</p><br>
@@ -95,6 +114,7 @@ public class SQLI {
     @RequestMapping("/jdbc/sec")
     public String jdbc_sqli_sec(@RequestParam("username") String username) {
 
+        checkUserAccess(username);
         StringBuilder result = new StringBuilder();
         try {
             Class.forName(driver);
@@ -182,6 +202,7 @@ public class SQLI {
      */
     @GetMapping("/mybatis/vuln01")
     public List<User> mybatisVuln01(@RequestParam("username") String username) {
+        checkUserAccess(username);
         return userMapper.findByUserNameVuln01(username);
     }
 
@@ -192,6 +213,7 @@ public class SQLI {
      */
     @GetMapping("/mybatis/vuln02")
     public List<User> mybatisVuln02(@RequestParam("username") String username) {
+        checkUserAccess(username);
         return userMapper.findByUserNameVuln02(username);
     }
 
@@ -212,6 +234,7 @@ public class SQLI {
      */
     @GetMapping("/mybatis/sec01")
     public User mybatisSec01(@RequestParam("username") String username) {
+        checkUserAccess(username);
         return userMapper.findByUserName(username);
     }
 
@@ -221,7 +244,11 @@ public class SQLI {
      */
     @GetMapping("/mybatis/sec02")
     public User mybatisSec02(@RequestParam("id") Integer id) {
-        return userMapper.findById(id);
+        User found = userMapper.findById(id);
+        if (found != null) {
+            checkUserAccess(found.getUsername());
+        }
+        return found;
     }
 
 
