@@ -30,8 +30,11 @@ public class Cors {
             response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
             return "Invalid Origin header.";
         }
-        response.setHeader("Access-Control-Allow-Origin", origin); // set origin from header
-        response.setHeader("Access-Control-Allow-Credentials", "true");  // allow cookie
+        // Only reflect an origin that is in the safe-domain whitelist; otherwise omit the CORS headers.
+        if (origin != null && SecurityUtil.checkURL(origin) != null) {
+            response.setHeader("Access-Control-Allow-Origin", origin);
+            response.setHeader("Access-Control-Allow-Credentials", "true");  // allow cookie
+        }
         return info;
     }
 
@@ -119,8 +122,11 @@ public class Cors {
             response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
             return "Invalid Origin header.";
         }
-        response.setHeader("Access-Control-Allow-Origin", origin);
-        response.setHeader("Access-Control-Allow-Credentials", "true");
+        if (origin != null) {
+            // origin already validated against the whitelist above
+            response.setHeader("Access-Control-Allow-Origin", origin);
+            response.setHeader("Access-Control-Allow-Credentials", "true");
+        }
         return LoginUtils.getUserInfo2JsonStr(request);
     }
 
