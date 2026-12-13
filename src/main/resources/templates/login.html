@@ -53,11 +53,19 @@
             success: function (r) {
                 if (r.code == "0") {
                     // alert(r.message);
-                    if (r.redirectUrl == '') {
-                        location.href = ctx + "index";
-                    } else {
-                        location.href = r.redirectUrl;
+                    // Only follow same-origin http(s) redirects; never javascript:/data: URLs.
+                    var target = null;
+                    if (r.redirectUrl) {
+                        try {
+                            var parsed = new URL(r.redirectUrl, location.origin);
+                            if (parsed.origin === location.origin) {
+                                target = parsed.href;
+                            }
+                        } catch (e) {
+                            target = null;
+                        }
                     }
+                    location.href = target === null ? ctx + "index" : target;
                 } else {
                     alert(r.message);
                 }
