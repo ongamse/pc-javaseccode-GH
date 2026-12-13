@@ -1,7 +1,10 @@
 package org.joychou.RMI;
 
+import java.net.InetAddress;
+import java.net.ServerSocket;
 import java.rmi.registry.LocateRegistry;
 import java.rmi.registry.Registry;
+import java.rmi.server.RMIServerSocketFactory;
 import java.rmi.server.UnicastRemoteObject;
 
 
@@ -16,8 +19,11 @@ public class Server implements Hello {
 
         try {
             Server obj = new Server();
-            Hello stub = (Hello) UnicastRemoteObject.exportObject(obj, 0);
-            LocateRegistry.createRegistry(1099);
+            // Listen on the loopback interface only so remote hosts cannot reach the registry
+            // and send it serialized payloads.
+            RMIServerSocketFactory loopbackOnly = port -> new ServerSocket(port, 50, InetAddress.getLoopbackAddress());
+            Hello stub = (Hello) UnicastRemoteObject.exportObject(obj, 0, null, loopbackOnly);
+            LocateRegistry.createRegistry(1099, null, loopbackOnly);
             Registry registry = LocateRegistry.getRegistry();
             registry.bind("Hello", stub);
             System.out.println("绑定1099端口成功");

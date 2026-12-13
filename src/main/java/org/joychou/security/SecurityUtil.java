@@ -3,6 +3,7 @@ package org.joychou.security;
 import org.joychou.config.WebConfig;
 import org.joychou.security.ssrf.SSRFChecker;
 import org.joychou.security.ssrf.SocketHook;
+import org.joychou.util.WebUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -96,6 +97,44 @@ public class SecurityUtil {
             return null;
         } catch (NullPointerException e) {
             logger.error(e.toString());
+            return null;
+        }
+    }
+
+
+    /**
+     * Validate a user supplied redirect target (CWE-601).
+     * Accepts either a same-site absolute path (a single leading "/", no scheme-relative "//" and no
+     * backslash tricks) or an absolute http(s) url whose host passes {@link #checkURL(String)} and that
+     * carries no userinfo. Control characters and CR/LF (plain or percent-encoded) are rejected.
+     *
+     * @param url the redirect target
+     * @return the original url when safe; null otherwise
+     */
+    public static String checkRedirectURL(String url) {
+        if (url == null || url.isEmpty() || url.indexOf('\\') != -1 || !WebUtils.isSafeHeaderValue(url)) {
+            return null;
+        }
+
+        try {
+            URI uri = new URI(url);
+
+            if (url.startsWith("/")) {
+                if (url.startsWith("//") || uri.getScheme() != null || uri.getAuthority() != null) {
+                    return null;
+                }
+                return url;
+            }
+
+            String scheme = uri.getScheme();
+            if (scheme == null || !(scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https"))) {
+                return null;
+            }
+            if (uri.getUserInfo() != null || uri.getHost() == null) {
+                return null;
+            }
+            return checkURL(url);
+        } catch (URISyntaxException e) {
             return null;
         }
     }

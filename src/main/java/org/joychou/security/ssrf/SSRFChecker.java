@@ -1,6 +1,7 @@
 package org.joychou.security.ssrf;
 
 import java.net.HttpURLConnection;
+import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.URL;
@@ -117,6 +118,90 @@ public class SSRFChecker {
         }
 
         return isInternalIp(ip);
+    }
+
+
+    /**
+     * Check that a url is http/https and that every address its host resolves to is a public address.
+     * Loopback, link-local (cloud metadata 169.254.169.254), site-local, any-local, multicast and
+     * the configured block subnets are rejected. Fails closed on any parse or DNS error.
+     *
+     * @param url url to check
+     * @return true if the url is http/https and the host does not resolve to an internal address
+     */
+    public static boolean isSafeHttpUrl(String url) {
+        if (null == url || !SecurityUtil.isHttp(url)) {
+            return false;
+        }
+        String host = url2host(url);
+        try {
+            // java.net.URL and java.net.URI must agree on the host, otherwise the checked host
+            // may differ from the host that is actually requested.
+            if (!new URL(url).getHost().equalsIgnoreCase(host)) {
+                return false;
+            }
+        } catch (Exception e) {
+            return false;
+        }
+        return isSafeHost(host);
+    }
+
+
+    /**
+     * Check that a jdbc url has the expected driver prefix and that its host resolves to a public address.
+     * Fails closed when the url cannot be parsed.
+     *
+     * @param jdbcUrl      jdbc url, such as jdbc:postgresql://host:5432/db
+     * @param jdbcPrefix   expected prefix of the jdbc url, such as jdbc:postgresql://
+     * @return true if the url starts with the prefix and the host does not resolve to an internal address
+     */
+    public static boolean isSafeJdbcUrl(String jdbcUrl, String jdbcPrefix) {
+        if (null == jdbcUrl || null == jdbcPrefix || !jdbcUrl.startsWith(jdbcPrefix)) {
+            return false;
+        }
+        try {
+            // jdbc:postgresql://host:5432/db -> postgresql://host:5432/db
+            URI uri = new URI(jdbcUrl.substring("jdbc:".length()));
+            return isSafeHost(uri.getHost());
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+
+    /**
+     * Check that a host (name or ip literal) only resolves to public addresses. Fails closed.
+     *
+     * @param host host name or ip literal
+     * @return true if every resolved address is public
+     */
+    public static boolean isSafeHost(String host) {
+        if (StringUtils.isEmpty(host)) {
+            return false;
+        }
+        try {
+            String target = host;
+            // convert octal to decimal, same as host2ip
+            if (isOctalIP(target)) {
+                target = decimalIp;
+            }
+            InetAddress[] addresses = InetAddress.getAllByName(target);
+            for (InetAddress address : addresses) {
+                if (address.isAnyLocalAddress() || address.isLoopbackAddress()
+                        || address.isLinkLocalAddress() || address.isSiteLocalAddress()
+                        || address.isMulticastAddress()) {
+                    logger.error("[-] SSRF check failed. Internal IP: " + address.getHostAddress());
+                    return false;
+                }
+                if (address instanceof Inet4Address && isInternalIp(address.getHostAddress())) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (Exception e) {
+            logger.error("isSafeHost exception " + e.getMessage());
+            return false;
+        }
     }
 
 

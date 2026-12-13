@@ -1,5 +1,6 @@
 package org.joychou.controller;
 
+import org.joychou.util.WebUtils;
 
 import org.joychou.security.SecurityUtil;
 import org.slf4j.Logger;
@@ -109,9 +110,17 @@ public class URLWhiteList {
         logger.info("host:  " + host);
 
         // endsWith .
+        // Only redirect to a url that also passes the strict redirect check (no backslash/userinfo/CRLF tricks).
+        String safeUrl = SecurityUtil.checkRedirectURL(url);
+        if (safeUrl == null) {
+            return;
+        }
+        String safeHost = SecurityUtil.gethost(safeUrl);
+
         for (String domain : domainwhitelist) {
-            if (host.endsWith("." + domain)) {
-                res.sendRedirect(url);
+            if (host.endsWith("." + domain) && safeHost.endsWith("." + domain)) {
+                res.sendRedirect(safeUrl);
+                return;
             }
         }
 
@@ -135,9 +144,9 @@ public class URLWhiteList {
 
         for (String whiteHost: whiteDomainlists){
             if (whiteHost.startsWith(".") && host.endsWith(whiteHost)) {
-                return url;
+                return WebUtils.escapeHtml(url);
             } else if (!whiteHost.startsWith(".") && host.equals(whiteHost)) {
-                return url;
+                return WebUtils.escapeHtml(url);
             }
         }
 
