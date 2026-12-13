@@ -1,6 +1,7 @@
 package org.joychou.controller;
 
 import lombok.extern.slf4j.Slf4j;
+import org.joychou.security.ssrf.SSRFChecker;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -22,6 +23,10 @@ public class Jdbc {
         byte[] b = java.util.Base64.getDecoder().decode(jdbcUrlBase64);
         String jdbcUrl = new String(b);
         log.info(jdbcUrl);
+        // the database host must not resolve to an internal address
+        if (!SSRFChecker.isSafeJdbcUrl(jdbcUrl, "jdbc:postgresql://")) {
+            throw new IllegalArgumentException("Illegal jdbc url");
+        }
         DriverManager.getConnection(jdbcUrl);
     }
 
@@ -31,6 +36,10 @@ public class Jdbc {
         byte[] b = java.util.Base64.getDecoder().decode(jdbcUrlBase64);
         String jdbcUrl = new String(b);
         log.info(jdbcUrl);
+        // the database host must not resolve to an internal address
+        if (!SSRFChecker.isSafeJdbcUrl(jdbcUrl, "jdbc:db2://")) {
+            throw new IllegalArgumentException("Illegal jdbc url");
+        }
         DriverManager.getConnection(jdbcUrl);
     }
 }
