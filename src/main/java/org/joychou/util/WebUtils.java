@@ -43,6 +43,25 @@ public class WebUtils {
         return input == null ? null : HtmlUtils.htmlEscape(input);
     }
 
+    /**
+     * Whether a request-derived value may be placed in an HTTP response header (CWE-113).
+     * Null is accepted (callers keep their existing null handling). Values containing CR, LF or any other
+     * control character, or their percent-encoded CR/LF forms, are rejected rather than echoed.
+     */
+    public static boolean isSafeHeaderValue(String value) {
+        if (value == null) {
+            return true;
+        }
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if ((c < 0x20 && c != '\t') || c == 0x7f || c == 0x85 || c == 0x2028 || c == 0x2029) {
+                return false;
+            }
+        }
+        String lower = value.toLowerCase(java.util.Locale.ROOT);
+        return !(lower.contains("%0d") || lower.contains("%0a"));
+    }
+
     public static String json2Jsonp(String callback, String jsonStr) {
         if (!isValidJsonpCallback(callback)) {
             return "error";
