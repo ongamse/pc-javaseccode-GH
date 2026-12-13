@@ -3,6 +3,9 @@ package org.joychou.controller;
 import com.thoughtworks.xstream.XStream;
 import com.thoughtworks.xstream.io.xml.DomDriver;
 import com.thoughtworks.xstream.io.xml.DomReader;
+import com.thoughtworks.xstream.security.NoTypePermission;
+import com.thoughtworks.xstream.security.NullPermission;
+import com.thoughtworks.xstream.security.PrimitiveTypePermission;
 import org.joychou.dao.User;
 import org.joychou.util.WebUtils;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -37,9 +40,22 @@ public class XStreamRce {
         dbf.setXIncludeAware(false);
         Document doc = dbf.newDocumentBuilder().parse(new InputSource(new StringReader(xml)));
 
-        XStream xstream = new XStream(new DomDriver());
+        XStream xstream = newRestrictedXStream();
         xstream.unmarshal(new DomReader(doc.getDocumentElement()));
         return "xstream";
+    }
+
+    /**
+     * XStream with the security framework in allowlist mode: every type is denied unless
+     * explicitly permitted below.
+     */
+    private static XStream newRestrictedXStream() {
+        XStream xstream = new XStream(new DomDriver());
+        xstream.addPermission(NoTypePermission.NONE);
+        xstream.addPermission(NullPermission.NULL);
+        xstream.addPermission(PrimitiveTypePermission.PRIMITIVES);
+        xstream.allowTypes(new Class[]{String.class, Integer.class, User.class});
+        return xstream;
     }
 
     public static void main(String[] args) {
