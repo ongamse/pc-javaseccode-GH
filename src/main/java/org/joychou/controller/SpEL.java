@@ -1,5 +1,6 @@
 package org.joychou.controller;
 
+import org.joychou.util.WebUtils;
 import org.springframework.expression.ConstructorResolver;
 import org.springframework.expression.EvaluationException;
 import org.springframework.expression.ExpressionParser;
@@ -35,7 +36,7 @@ public class SpEL {
     public String rce(String expression) {
         ExpressionParser parser = new SpelExpressionParser();
         Object value = parser.parseExpression(expression).getValue(buildRestrictedContext());
-        return String.valueOf(value);
+        return WebUtils.htmlEscape(String.valueOf(value));
     }
 
     /**
