@@ -243,6 +243,29 @@ public class SecurityUtil {
 
 
     /**
+     * Sanitize an untrusted value before placing it into an HTTP response header
+     * (prevents CRLF / header injection). Removes CR, LF and all other ASCII control
+     * characters except horizontal tab.
+     *
+     * @param value untrusted header value, may be null
+     * @return the sanitized value, or null when the input is null
+     */
+    public static String sanitizeHeaderValue(String value) {
+        if (value == null) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            if (ch == '\t' || (ch >= 0x20 && ch != 0x7f)) {
+                sb.append(ch);
+            }
+        }
+        return sb.toString();
+    }
+
+
+    /**
      * 过滤mybatis中order by不能用#的情况。
      * 严格限制用户输入只能包含<code>a-zA-Z0-9_-.</code>字符。
      *
