@@ -12,12 +12,18 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URLDecoder;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 
 public class SecurityUtil {
 
     private static final Pattern FILTER_PATTERN = Pattern.compile("^[a-zA-Z0-9_/\\.-]+$");
+    private static final Pattern SAFE_ARG_PATTERN = Pattern.compile("^[a-zA-Z0-9_/\\.=-]+$");
+    private static final Set<String> ALLOWED_COMMANDS = new HashSet<String>(
+            Arrays.asList("whoami", "id", "pwd", "date", "hostname", "uname", "ls"));
     private static Logger logger = LoggerFactory.getLogger(SecurityUtil.class);
 
 
@@ -98,6 +104,35 @@ public class SecurityUtil {
             logger.error(e.toString());
             return null;
         }
+    }
+
+
+    /**
+     * Validate an untrusted redirect target. Accepts either a same-origin relative path
+     * (single leading slash, no backslash, no control characters) or an absolute http(s)
+     * URL whose host passes {@link #checkURL(String)}.
+     *
+     * @param url untrusted redirect target
+     * @return the validated target, or null when it must not be redirected to
+     */
+    public static String safeRedirectUrl(String url) {
+        if (url == null || url.isEmpty()) {
+            return null;
+        }
+        for (int i = 0; i < url.length(); i++) {
+            char ch = url.charAt(i);
+            if (ch < 0x20 || ch == 0x7f || ch == '\\') {
+                return null;
+            }
+        }
+        if (url.charAt(0) == '/') {
+            // "//host" is a scheme-relative (cross-origin) URL.
+            if (url.length() > 1 && url.charAt(1) == '/') {
+                return null;
+            }
+            return url;
+        }
+        return checkURL(url);
     }
 
 
@@ -205,6 +240,57 @@ public class SecurityUtil {
         }
 
         return input;
+    }
+
+
+    /**
+     * Parse an untrusted command line into an argv array without involving a shell.
+     * Only allowlisted programs with plain-token arguments are accepted.
+     *
+     * @param cmd untrusted command line
+     * @return argv array, or null if the command is not allowed
+     */
+    public static String[] safeCommand(String cmd) {
+        if (cmd == null) {
+            return null;
+        }
+        String trimmed = cmd.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        String[] argv = trimmed.split("\\s+");
+        if (!ALLOWED_COMMANDS.contains(argv[0])) {
+            return null;
+        }
+        for (int i = 1; i < argv.length; i++) {
+            if (!SAFE_ARG_PATTERN.matcher(argv[i]).matches()) {
+                return null;
+            }
+        }
+        return argv;
+    }
+
+
+    /**
+     * Sanitize an untrusted value before placing it into an HTTP response header
+     * (prevents CRLF / header injection). Removes CR, LF and all other ASCII control
+     * characters except horizontal tab.
+     *
+     * @param value untrusted header value, may be null
+     * @return the sanitized value, or null when the input is null
+     */
+    public static String sanitizeHeaderValue(String value) {
+        if (value == null) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            if (ch == '\t' || (ch >= 0x20 && ch != 0x7f)) {
+                sb.append(ch);
+            }
+        }
+        return sb.toString();
     }
 
 

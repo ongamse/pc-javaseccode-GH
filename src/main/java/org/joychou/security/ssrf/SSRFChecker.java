@@ -1,6 +1,7 @@
 package org.joychou.security.ssrf;
 
 import java.net.HttpURLConnection;
+import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.URL;
@@ -116,7 +117,84 @@ public class SSRFChecker {
             return true; // 如果域名转换为IP异常，则认为是非法URL
         }
 
-        return isInternalIp(ip);
+        if (isInternalIp(ip)) {
+            return true;
+        }
+
+        // A hostname can resolve to several addresses: every one of them must be external.
+        return !isSafeHost(host);
+    }
+
+
+    /**
+     * Check that a URL is a remote http(s) URL whose host does not resolve to any internal,
+     * loopback, link-local (cloud metadata), site-local, multicast or otherwise blocked address.
+     * Every DNS-resolved address of the host is checked, fail closed on any error.
+     *
+     * @param url the url to check
+     * @return true if the url may be requested, false otherwise
+     */
+    public static boolean isSafeExternalUrl(String url) {
+        if (null == url) {
+            return false;
+        }
+        try {
+            URI u = new URI(url);
+            String scheme = u.getScheme();
+            if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+                return false;
+            }
+            return isSafeHost(u.getHost());
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+
+    /**
+     * Check that a host (domain or ip literal) only resolves to external addresses.
+     *
+     * @param host host name or ip literal
+     * @return true if all resolved addresses are external, false if any is blocked or resolution fails
+     */
+    public static boolean isSafeHost(String host) {
+        if (StringUtils.isEmpty(host)) {
+            return false;
+        }
+        try {
+            InetAddress[] addresses = InetAddress.getAllByName(host); // send dns request
+            if (addresses.length == 0) {
+                return false;
+            }
+            for (InetAddress address : addresses) {
+                if (isBlockedAddress(address)) {
+                    logger.error("[-] SSRF check failed. Blocked address: " + address.getHostAddress());
+                    return false;
+                }
+            }
+            return true;
+        } catch (Exception e) {
+            logger.error("isSafeHost exception " + e.getMessage());
+            return false;
+        }
+    }
+
+
+    private static boolean isBlockedAddress(InetAddress address) {
+        if (address.isAnyLocalAddress() || address.isLoopbackAddress() || address.isLinkLocalAddress()
+                || address.isSiteLocalAddress() || address.isMulticastAddress()) {
+            return true;
+        }
+        byte[] raw = address.getAddress();
+        if (address instanceof Inet6Address) {
+            // fc00::/7 unique local addresses
+            return (raw[0] & 0xfe) == 0xfc;
+        }
+        try {
+            return isInternalIp(address.getHostAddress());
+        } catch (IllegalArgumentException e) {
+            return true;
+        }
     }
 
 
@@ -292,7 +370,8 @@ public class SSRFChecker {
             // use URI instead of URL
             URI u = new URI(url);
             if (SecurityUtil.isHttp(url)) {
-                return u.getHost();
+                String host = u.getHost();
+                return null == host ? "" : host;
             }
             return "";
         } catch (Exception e) {

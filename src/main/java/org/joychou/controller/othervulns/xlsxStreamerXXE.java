@@ -9,8 +9,20 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.multipart.MultipartFile;
 
+import org.xml.sax.SAXException;
+import org.xml.sax.helpers.DefaultHandler;
+
+import javax.xml.XMLConstants;
+import javax.xml.parsers.ParserConfigurationException;
+import javax.xml.parsers.SAXParserFactory;
+import java.io.ByteArrayInputStream;
 import java.io.FileInputStream;
+import java.io.FilterInputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.util.Locale;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 
 /**
@@ -34,7 +46,42 @@ public class xlsxStreamerXXE {
 
     @PostMapping("/readxlsx")
     public void xllx_streamer_xxe(MultipartFile file) throws IOException {
-        StreamingReader.builder().open(file.getInputStream());
+        byte[] content = file.getBytes();
+        rejectXmlDoctype(content);
+        StreamingReader.builder().open(new ByteArrayInputStream(content));
+    }
+
+    /**
+     * xlsx-streamer 2.0.0 parses the xml parts of the package with default (entity enabled) parsers.
+     * Reject any package whose xml parts contain a DOCTYPE (and hence any ENTITY) before handing it over.
+     */
+    private static void rejectXmlDoctype(byte[] content) throws IOException {
+        try {
+            SAXParserFactory spf = SAXParserFactory.newInstance();
+            spf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+            spf.setFeature("http://xml.org/sax/features/external-general-entities", false);
+            spf.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+            spf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+
+            try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(content))) {
+                ZipEntry entry;
+                while ((entry = zis.getNextEntry()) != null) {
+                    String name = entry.getName().toLowerCase(Locale.ROOT);
+                    if (entry.isDirectory() || !(name.endsWith(".xml") || name.endsWith(".rels"))) {
+                        continue;
+                    }
+                    InputStream entryStream = new FilterInputStream(zis) {
+                        @Override
+                        public void close() {
+                            // keep the zip stream open for the next entry
+                        }
+                    };
+                    spf.newSAXParser().parse(entryStream, new DefaultHandler());
+                }
+            }
+        } catch (ParserConfigurationException | SAXException e) {
+            throw new IOException("Invalid or unsafe xml in xlsx file: " + e.getMessage(), e);
+        }
     }
 
 

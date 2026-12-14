@@ -2,12 +2,19 @@ package org.joychou.controller;
 
 import com.thoughtworks.xstream.XStream;
 import com.thoughtworks.xstream.io.xml.DomDriver;
+import com.thoughtworks.xstream.security.NoTypePermission;
+import com.thoughtworks.xstream.security.NullPermission;
+import com.thoughtworks.xstream.security.PrimitiveTypePermission;
 import org.joychou.dao.User;
 import org.joychou.util.WebUtils;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import org.xml.sax.InputSource;
+
 import javax.servlet.http.HttpServletRequest;
+import javax.xml.parsers.DocumentBuilderFactory;
+import java.io.StringReader;
 
 
 @RestController
@@ -23,9 +30,35 @@ public class XStreamRce {
     @PostMapping("/xstream")
     public String parseXml(HttpServletRequest request) throws Exception {
         String xml = WebUtils.getRequestBody(request);
-        XStream xstream = new XStream(new DomDriver());
+        rejectDoctype(xml);
+        XStream xstream = newRestrictedXStream();
         xstream.fromXML(xml);
         return "xstream";
+    }
+
+    /**
+     * XStream with a deny-by-default type allowlist: only User and simple value types may be unmarshalled.
+     */
+    private static XStream newRestrictedXStream() {
+        XStream xstream = new XStream(new DomDriver());
+        xstream.addPermission(NoTypePermission.NONE);
+        xstream.addPermission(NullPermission.NULL);
+        xstream.addPermission(PrimitiveTypePermission.PRIMITIVES);
+        xstream.allowTypes(new Class[]{User.class, String.class, Integer.class});
+        return xstream;
+    }
+
+    /**
+     * XStream's DomDriver builds its DocumentBuilder with default (entity enabled) settings.
+     * Parse the payload once with a hardened parser (DOCTYPE/external entities disallowed)
+     * so XXE payloads are rejected before XStream sees them.
+     */
+    private static void rejectDoctype(String xml) throws Exception {
+        DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+        dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+        dbf.setFeature("http://xml.org/sax/features/external-general-entities", false);
+        dbf.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+        dbf.newDocumentBuilder().parse(new InputSource(new StringReader(xml)));
     }
 
     public static void main(String[] args) {
