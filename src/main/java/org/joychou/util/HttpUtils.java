@@ -12,6 +12,7 @@ import org.apache.http.impl.client.HttpClients;
 import org.apache.http.impl.nio.client.CloseableHttpAsyncClient;
 import org.apache.http.impl.nio.client.HttpAsyncClients;
 import org.apache.http.util.EntityUtils;
+import org.joychou.security.ssrf.SSRFChecker;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.slf4j.Logger;
@@ -35,7 +36,24 @@ public class HttpUtils {
 
     private final static Logger logger = LoggerFactory.getLogger(HttpUtils.class);
 
+    private static final String ILLEGAL_URL = "[-] SSRF check failed. Illegal url";
+
+    /**
+     * Only remote http(s) urls whose host resolves exclusively to external addresses are allowed.
+     */
+    private static boolean isSafeUrl(String url) {
+        if (!SSRFChecker.isSafeExternalUrl(url)) {
+            logger.error("Illegal url rejected by SSRF check");
+            return false;
+        }
+        return true;
+    }
+
     public static String commonHttpClient(String url) {
+
+        if (!isSafeUrl(url)) {
+            return ILLEGAL_URL;
+        }
 
         HttpClient client = new HttpClient();
         GetMethod method = new GetMethod(url);
@@ -55,6 +73,9 @@ public class HttpUtils {
 
 
     public static String request(String url) {
+        if (!isSafeUrl(url)) {
+            return ILLEGAL_URL;
+        }
         try {
             return Request.Get(url).execute().returnContent().toString();
         } catch (Exception e) {
@@ -64,6 +85,10 @@ public class HttpUtils {
 
 
     public static String httpClient(String url) {
+
+        if (!isSafeUrl(url)) {
+            return ILLEGAL_URL;
+        }
 
         StringBuilder result = new StringBuilder();
 
@@ -90,6 +115,9 @@ public class HttpUtils {
 
 
     public static String URLConnection(String url) {
+        if (!isSafeUrl(url)) {
+            return ILLEGAL_URL;
+        }
         try {
             URL u = new URL(url);
             URLConnection urlConnection = u.openConnection();
@@ -114,6 +142,9 @@ public class HttpUtils {
      * UserAgent is Java/1.8.0_102.
      */
     public static String HttpURLConnection(String url) {
+        if (!isSafeUrl(url)) {
+            return ILLEGAL_URL;
+        }
         try {
             URL u = new URL(url);
             URLConnection urlConnection = u.openConnection();
@@ -143,6 +174,9 @@ public class HttpUtils {
      * @param url http request url
      */
     public static String Jsoup(String url) {
+        if (!isSafeUrl(url)) {
+            return ILLEGAL_URL;
+        }
         try {
             Document doc = Jsoup.connect(url)
 //                    .followRedirects(false)
@@ -162,6 +196,9 @@ public class HttpUtils {
      * UserAgent is <code>okhttp/2.5.0</code>.
      */
     public static String okhttp(String url) throws IOException {
+        if (!isSafeUrl(url)) {
+            return ILLEGAL_URL;
+        }
         OkHttpClient client = new OkHttpClient();
 //         client.setFollowRedirects(false);
         com.squareup.okhttp.Request ok_http = new com.squareup.okhttp.Request.Builder().url(url).build();
@@ -177,6 +214,9 @@ public class HttpUtils {
      * @param url http request url
      */
     public static void imageIO(String url) {
+        if (!isSafeUrl(url)) {
+            return;
+        }
         try {
             URL u = new URL(url);
             // Only remote http(s) images; reject file:, jar: and other local/unsafe protocols
@@ -200,6 +240,9 @@ public class HttpUtils {
      * @param url http request url
      */
     public static void IOUtils(String url) {
+        if (!isSafeUrl(url)) {
+            return;
+        }
         try {
             IOUtils.toByteArray(URI.create(url));
         } catch (IOException e) {
@@ -209,6 +252,9 @@ public class HttpUtils {
 
 
     public static String HttpAsyncClients(String url) {
+        if (!isSafeUrl(url)) {
+            return ILLEGAL_URL;
+        }
         CloseableHttpAsyncClient httpclient = HttpAsyncClients.createDefault();
         try {
             httpclient.start();
