@@ -1,6 +1,7 @@
 package org.joychou.controller;
 
 import com.thoughtworks.xstream.XStream;
+import com.thoughtworks.xstream.security.NoTypePermission;
 import com.thoughtworks.xstream.io.xml.DomDriver;
 import com.thoughtworks.xstream.io.xml.XppDriver;
 import org.joychou.dao.User;
@@ -26,6 +27,9 @@ public class XStreamRce {
         String xml = WebUtils.getRequestBody(request);
         // XppDriver (XmlPull) does not resolve external entities, unlike DomDriver.
         XStream xstream = new XStream(new XppDriver());
+        // Deny everything by default, then allow only the expected type.
+        xstream.addPermission(NoTypePermission.NONE);
+        xstream.allowTypes(new Class[]{User.class});
         xstream.fromXML(xml);
         return "xstream";
     }
