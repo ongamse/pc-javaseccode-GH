@@ -33,7 +33,11 @@ public class SSTI {
         context.put("address", "217 E Broadway");
         context.put("phone", "555-1337");
 
+        // User input is bound as data only; the template source is a constant,
+        // so request input is never parsed as Velocity template code.
+        context.put("userInput", template);
+
         StringWriter swOut = new StringWriter();
-        Velocity.evaluate(context, swOut, "test", template);
+        Velocity.evaluate(context, swOut, "test", "$!author $!address $!phone $!userInput");
     }
 }

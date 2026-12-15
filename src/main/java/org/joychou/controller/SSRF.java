@@ -11,6 +11,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.util.HtmlUtils;
 
 import javax.annotation.Resource;
 import javax.servlet.http.HttpServletResponse;
@@ -50,8 +51,14 @@ public class SSRF {
     @GetMapping("/urlConnection/sec")
     public String URLConnectionSec(String url) {
 
-        // Decline not http/https protocol
-        if (!SecurityUtil.isHttp(url)) {
+        // Decline null or not http/https protocol
+        if (url == null || !SecurityUtil.isHttp(url)) {
+            return "[-] SSRF check failed";
+        }
+
+        // Decline urls whose host cannot be resolved or resolves to an internal ip.
+        // The socket hook below still checks every (redirected) connection.
+        if (!SecurityUtil.checkSSRFWithoutRedirect(url)) {
             return "[-] SSRF check failed";
         }
 
@@ -98,9 +105,9 @@ public class SSRF {
     public String request(@RequestParam String url) {
         try {
             SecurityUtil.startSSRFHook();
-            return HttpUtils.request(url);
+            return HtmlUtils.htmlEscape(HttpUtils.request(url));
         } catch (SSRFException | IOException e) {
-            return e.getMessage();
+            return HtmlUtils.htmlEscape(String.valueOf(e.getMessage()));
         } finally {
             SecurityUtil.stopSSRFHook();
         }
@@ -122,7 +129,7 @@ public class SSRF {
         try {
             String downLoadImgFileName = WebUtils.getNameWithoutExtension(url) + "." + WebUtils.getFileExtension(url);
             // download
-            response.setHeader("content-disposition", "attachment;fileName=" + downLoadImgFileName);
+            response.setHeader("content-disposition", "attachment;fileName=" + SecurityUtil.sanitizeHeaderValue(downLoadImgFileName));
 
             URL u = new URL(url);
             int length;
