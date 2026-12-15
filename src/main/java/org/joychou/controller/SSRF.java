@@ -51,8 +51,14 @@ public class SSRF {
     @GetMapping("/urlConnection/sec")
     public String URLConnectionSec(String url) {
 
-        // Decline not http/https protocol
-        if (!SecurityUtil.isHttp(url)) {
+        // Decline null or not http/https protocol
+        if (url == null || !SecurityUtil.isHttp(url)) {
+            return "[-] SSRF check failed";
+        }
+
+        // Decline urls whose host cannot be resolved or resolves to an internal ip.
+        // The socket hook below still checks every (redirected) connection.
+        if (!SecurityUtil.checkSSRFWithoutRedirect(url)) {
             return "[-] SSRF check failed";
         }
 
