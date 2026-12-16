@@ -12,12 +12,18 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URLDecoder;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 
 public class SecurityUtil {
 
     private static final Pattern FILTER_PATTERN = Pattern.compile("^[a-zA-Z0-9_/\\.-]+$");
+    private static final Pattern HOST_PATTERN = Pattern.compile("^[a-zA-Z0-9][a-zA-Z0-9.-]*(:[0-9]{1,5})?$");
+    private static final Set<String> ALLOWED_COMMANDS = new HashSet<String>(
+            Arrays.asList("whoami", "id", "pwd", "date", "uname", "hostname", "ls"));
     private static Logger logger = LoggerFactory.getLogger(SecurityUtil.class);
 
 
@@ -29,6 +35,38 @@ public class SecurityUtil {
      */
     public static boolean isHttp(String url) {
         return url.startsWith("http://") || url.startsWith("https://");
+    }
+
+
+    /**
+     * Check that a user supplied url is http(s) and its host does not resolve to an internal address.
+     * Never throws; malformed urls are rejected.
+     *
+     * @param url url
+     * @return true when the url may be requested
+     */
+    public static boolean isSafeHttpUrl(String url) {
+        try {
+            return null != url && isHttp(url) && checkSSRFWithoutRedirect(url);
+        } catch (Exception e) {
+            logger.error(e.toString());
+            return false;
+        }
+    }
+
+
+    /**
+     * Remove CR, LF and NUL characters from a value before it is used in an HTTP response header,
+     * which prevents HTTP header injection / response splitting (CRLF injection).
+     *
+     * @param value untrusted header value
+     * @return the value without CR/LF/NUL characters; null when value is null
+     */
+    public static String sanitizeHeaderValue(String value) {
+        if (value == null) {
+            return null;
+        }
+        return value.replaceAll("[\\r\\n\\u0000]", "");
     }
 
 
@@ -170,6 +208,41 @@ public class SecurityUtil {
 
 
     /**
+     * Validate a user supplied JDBC URL before it is passed to DriverManager.
+     * Only the allowlisted subprotocols are accepted, the host must be a plain hostname or IPv4
+     * address, and it must not resolve to an internal / blocked address.
+     *
+     * @param jdbcUrl jdbc url, e.g. jdbc:postgresql://db.example.com:5432/test
+     * @param allowedSubprotocols allowed subprotocols, e.g. "postgresql", "db2"
+     * @return true when the jdbc url is safe to connect to
+     */
+    public static boolean checkJdbcUrl(String jdbcUrl, String... allowedSubprotocols) {
+        if (null == jdbcUrl || !jdbcUrl.startsWith("jdbc:")) {
+            return false;
+        }
+        try {
+            URI uri = new URI(jdbcUrl.substring("jdbc:".length()));
+            String scheme = uri.getScheme();
+            if (null == scheme || !Arrays.asList(allowedSubprotocols).contains(scheme.toLowerCase())) {
+                return false;
+            }
+            // No credentials / driver properties smuggled through the url (e.g. socketFactory=...)
+            if (null != uri.getUserInfo() || null != uri.getQuery() || null != uri.getFragment()) {
+                return false;
+            }
+            String host = uri.getHost();
+            if (null == host || null == hostFilter(host)) {
+                return false;
+            }
+            return checkSSRFWithoutRedirect("http://" + host);
+        } catch (Exception e) {
+            logger.error(e.toString());
+            return false;
+        }
+    }
+
+
+    /**
      * Filter file path to prevent path traversal vulns.
      *
      * @param filepath file path
@@ -200,11 +273,51 @@ public class SecurityUtil {
 
 
     public static String cmdFilter(String input) {
-        if (!FILTER_PATTERN.matcher(input).matches()) {
+        if (null == input || !FILTER_PATTERN.matcher(input).matches()) {
             return null;
         }
 
         return input;
+    }
+
+
+    /**
+     * Validate an HTTP Host header value (hostname or IPv4 with optional port) so that it
+     * can be safely passed as a single process argument.
+     *
+     * @param host host header value
+     * @return the host when valid; null otherwise
+     */
+    public static String hostFilter(String host) {
+        if (null == host || !HOST_PATTERN.matcher(host).matches()) {
+            return null;
+        }
+        return host;
+    }
+
+
+    /**
+     * Split a user supplied command line into an argv array without involving a shell.
+     * The executable must be in a fixed allowlist and every argument must match
+     * {@link #cmdFilter(String)}.
+     *
+     * @param cmd user supplied command line, e.g. "ls -la /tmp"
+     * @return argv array when valid; null otherwise
+     */
+    public static String[] cmdArgv(String cmd) {
+        if (null == cmd || cmd.trim().isEmpty()) {
+            return null;
+        }
+        String[] argv = cmd.trim().split("\\s+");
+        if (!ALLOWED_COMMANDS.contains(argv[0])) {
+            return null;
+        }
+        for (String arg : argv) {
+            if (cmdFilter(arg) == null) {
+                return null;
+            }
+        }
+        return argv;
     }
 
 

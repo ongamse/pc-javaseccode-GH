@@ -86,8 +86,10 @@ The application will use mybatis auto-injection. Please run mysql server ahead o
 ``` 
 spring.datasource.url=jdbc:mysql://127.0.0.1:3306/java_sec_code
 spring.datasource.username=root
-spring.datasource.password=woshishujukumima
+spring.datasource.password=${SPRING_DATASOURCE_PASSWORD}
 ```
+
+The password is read from the `SPRING_DATASOURCE_PASSWORD` environment variable (no default is committed), so export it before starting the application, e.g. `export SPRING_DATASOURCE_PASSWORD=<your mysql password>`.
 
 - Docker
 - IDEA
