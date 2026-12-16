@@ -39,6 +39,23 @@ public class SecurityUtil {
 
 
     /**
+     * Check that a user supplied url is http(s) and its host does not resolve to an internal address.
+     * Never throws; malformed urls are rejected.
+     *
+     * @param url url
+     * @return true when the url may be requested
+     */
+    public static boolean isSafeHttpUrl(String url) {
+        try {
+            return null != url && isHttp(url) && checkSSRFWithoutRedirect(url);
+        } catch (Exception e) {
+            logger.error(e.toString());
+            return false;
+        }
+    }
+
+
+    /**
      * Get http url host.
      *
      * @param url url
@@ -173,6 +190,41 @@ public class SecurityUtil {
         SocketHook.stopHook();
     }
 
+
+
+    /**
+     * Validate a user supplied JDBC URL before it is passed to DriverManager.
+     * Only the allowlisted subprotocols are accepted, the host must be a plain hostname or IPv4
+     * address, and it must not resolve to an internal / blocked address.
+     *
+     * @param jdbcUrl jdbc url, e.g. jdbc:postgresql://db.example.com:5432/test
+     * @param allowedSubprotocols allowed subprotocols, e.g. "postgresql", "db2"
+     * @return true when the jdbc url is safe to connect to
+     */
+    public static boolean checkJdbcUrl(String jdbcUrl, String... allowedSubprotocols) {
+        if (null == jdbcUrl || !jdbcUrl.startsWith("jdbc:")) {
+            return false;
+        }
+        try {
+            URI uri = new URI(jdbcUrl.substring("jdbc:".length()));
+            String scheme = uri.getScheme();
+            if (null == scheme || !Arrays.asList(allowedSubprotocols).contains(scheme.toLowerCase())) {
+                return false;
+            }
+            // No credentials / driver properties smuggled through the url (e.g. socketFactory=...)
+            if (null != uri.getUserInfo() || null != uri.getQuery() || null != uri.getFragment()) {
+                return false;
+            }
+            String host = uri.getHost();
+            if (null == host || null == hostFilter(host)) {
+                return false;
+            }
+            return checkSSRFWithoutRedirect("http://" + host);
+        } catch (Exception e) {
+            logger.error(e.toString());
+            return false;
+        }
+    }
 
 
     /**
