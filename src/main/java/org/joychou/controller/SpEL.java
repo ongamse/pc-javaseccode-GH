@@ -1,5 +1,6 @@
 package org.joychou.controller;
 
+import org.springframework.web.util.HtmlUtils;
 import org.springframework.expression.ConstructorResolver;
 import org.springframework.expression.ExpressionParser;
 import org.springframework.expression.MethodResolver;
@@ -35,7 +36,7 @@ public class SpEL {
         // Restricted context: no type references, no method/constructor calls,
         // no bean references and no property access, so only literals and
         // operators can be evaluated.
-        return parser.parseExpression(expression).getValue(restrictedContext()).toString();
+        return HtmlUtils.htmlEscape(parser.parseExpression(expression).getValue(restrictedContext()).toString());
     }
 
     /**
