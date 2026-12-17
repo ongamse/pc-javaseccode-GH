@@ -278,6 +278,41 @@ public class SecurityUtil {
         return value.replace("\r", "").replace("\n", "");
     }
 
+    /**
+     * Validate an untrusted redirect destination. Only a same-origin absolute path
+     * (<code>/path</code>) or an http/https url whose host passes {@link #checkURL(String)}
+     * is accepted. Backslashes, whitespace/control characters, protocol-relative
+     * (<code>//host</code>) urls and userinfo (<code>user@host</code>) are rejected.
+     *
+     * @param url untrusted redirect destination
+     * @return the url when it is a safe redirect destination; otherwise null
+     */
+    public static String safeRedirectUrl(String url) {
+        if (url == null || url.isEmpty()) {
+            return null;
+        }
+        for (int i = 0; i < url.length(); i++) {
+            char c = url.charAt(i);
+            if (c <= 0x20 || c == 0x7f || c == '\\') {
+                return null;
+            }
+        }
+        if (url.charAt(0) == '/') {
+            return (url.length() > 1 && url.charAt(1) == '/') ? null : url;
+        }
+        if (!isHttp(url)) {
+            return null;
+        }
+        try {
+            if (new URI(url).getRawUserInfo() != null) {
+                return null;
+            }
+        } catch (URISyntaxException e) {
+            return null;
+        }
+        return checkURL(url);
+    }
+
     public static void main(String[] args) {
     }
 
