@@ -7,10 +7,13 @@ import org.joychou.security.SecurityUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
+import java.security.Principal;
 import java.sql.*;
+import java.util.ArrayList;
 import java.util.List;
 
 
@@ -93,8 +96,9 @@ public class SQLI {
      * <a href="http://localhost:8080/sqli/jdbc/sec?username=joychou">http://localhost:8080/sqli/jdbc/sec?username=joychou</a>
      */
     @RequestMapping("/jdbc/sec")
-    public String jdbc_sqli_sec(@RequestParam("username") String username) {
+    public String jdbc_sqli_sec(@RequestParam("username") String username, Principal principal) {
 
+        requireSelf(username, principal);
         StringBuilder result = new StringBuilder();
         try {
             Class.forName(driver);
@@ -181,8 +185,9 @@ public class SQLI {
      * <p>select * from users where username = 'joychou' or '1'='1' </p>
      */
     @GetMapping("/mybatis/vuln01")
-    public List<User> mybatisVuln01(@RequestParam("username") String username) {
-        return userMapper.findByUserNameVuln01(username);
+    public List<User> mybatisVuln01(@RequestParam("username") String username, Principal principal) {
+        requireSelf(username, principal);
+        return onlyOwnRecords(userMapper.findByUserNameVuln01(username), principal);
     }
 
     /**
@@ -191,8 +196,9 @@ public class SQLI {
      * <p>select * from users where username like '%joychou' or '1'='1%' </p>
      */
     @GetMapping("/mybatis/vuln02")
-    public List<User> mybatisVuln02(@RequestParam("username") String username) {
-        return userMapper.findByUserNameVuln02(username);
+    public List<User> mybatisVuln02(@RequestParam("username") String username, Principal principal) {
+        requireSelf(username, principal);
+        return onlyOwnRecords(userMapper.findByUserNameVuln02(username), principal);
     }
 
     /**
@@ -211,7 +217,8 @@ public class SQLI {
      * <a href="http://localhost:8080/sqli/mybatis/sec01?username=joychou">http://localhost:8080/sqli/mybatis/sec01?username=joychou</a>
      */
     @GetMapping("/mybatis/sec01")
-    public User mybatisSec01(@RequestParam("username") String username) {
+    public User mybatisSec01(@RequestParam("username") String username, Principal principal) {
+        requireSelf(username, principal);
         return userMapper.findByUserName(username);
     }
 
@@ -220,8 +227,14 @@ public class SQLI {
      * <a href="http://localhost:8080/sqli/mybatis/sec02?id=1">http://localhost:8080/sqli/mybatis/sec02?id=1</a>
      */
     @GetMapping("/mybatis/sec02")
-    public User mybatisSec02(@RequestParam("id") Integer id) {
-        return userMapper.findById(id);
+    public User mybatisSec02(@RequestParam("id") Integer id, Principal principal) {
+        User found = userMapper.findById(id);
+        // Same response for "missing" and "not yours" so ids cannot be enumerated.
+        if (found == null) {
+            throw new AccessDeniedException("Access is denied");
+        }
+        requireSelf(found.getUsername(), principal);
+        return found;
     }
 
 
@@ -242,6 +255,32 @@ public class SQLI {
     @GetMapping("/mybatis/orderby/sec04")
     public List<User> mybatisOrderBySec04(@RequestParam("sort") String sort) {
         return userMapper.findByUserNameVuln03(allowedOrderBy(SecurityUtil.sqlFilter(sort)));
+    }
+
+    /**
+     * Object-level authorization: the requested user reference must be the authenticated principal.
+     * Fails closed (AccessDeniedException -> 403) when it is not, or when nobody is authenticated.
+     */
+    private static void requireSelf(String requestedUsername, Principal principal) {
+        if (principal == null || requestedUsername == null
+                || !requestedUsername.equals(principal.getName())) {
+            throw new AccessDeniedException("Access is denied");
+        }
+    }
+
+    /**
+     * Drop any rows (e.g. from a LIKE search) that do not belong to the authenticated principal.
+     */
+    private static List<User> onlyOwnRecords(List<User> users, Principal principal) {
+        List<User> own = new ArrayList<>();
+        if (users != null && principal != null) {
+            for (User u : users) {
+                if (principal.getName().equals(u.getUsername())) {
+                    own.add(u);
+                }
+            }
+        }
+        return own;
     }
 
     /**
