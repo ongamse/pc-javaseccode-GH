@@ -53,13 +53,15 @@
             success: function (r) {
                 if (r.code == "0") {
                     // alert(r.message);
-                    if (r.redirectUrl == '') {
+                    // Only follow same-origin redirects; never javascript:/data: or foreign URLs.
+                    var target = String(r.redirectUrl || '');
+                    if (target === '' || target.indexOf(location.origin + '/') !== 0) {
                         location.href = ctx + "index";
                     } else {
-                        location.href = r.redirectUrl;
+                        location.href = target;
                     }
                 } else {
-                    alert(r.message);
+                    alert(String(r.message));
                 }
             }
         });
