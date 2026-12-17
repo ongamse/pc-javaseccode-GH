@@ -66,7 +66,7 @@ public class SSRFChecker {
         try {
             do {
                 // 判断当前请求的URL是否是内网ip
-                if (isInternalIpByUrl(finalUrl)) {
+                if (!isSafeUrl(finalUrl)) {
                     logger.error("[-] SSRF check failed. Dangerous url: " + finalUrl);
                     return false;  // 内网ip直接return，非内网ip继续判断是否有重定向
                 }
@@ -96,6 +96,57 @@ public class SSRFChecker {
             return true;  // 如果异常了，认为是安全的，防止是超时导致的异常而验证不成功。
         }
         return true; // 默认返回true
+    }
+
+
+    /**
+     * Check that a url is safe to be requested by the server: the scheme must be http/https, the host must be
+     * present, and every address the host resolves to must be a public address (no loopback, link-local such as
+     * the cloud metadata address, site-local, any-local, multicast, carrier-grade NAT, IPv6 unique-local or an
+     * address in the configured block subnets). Fails closed on any parsing or resolution error.
+     * Redirects must be disabled (or re-checked on every hop) by the caller.
+     *
+     * @param url the url to check
+     * @return true only if the url is safe to request
+     */
+    public static boolean isSafeUrl(String url) {
+        if (null == url || !SecurityUtil.isHttp(url)) {
+            return false;
+        }
+        try {
+            if (isInternalIpByUrl(url)) {
+                return false;
+            }
+            String host = url2host(url);
+            if (null == host || host.isEmpty()) {
+                return false;
+            }
+            for (InetAddress addr : InetAddress.getAllByName(host)) {
+                if (isRestrictedAddress(addr)) {
+                    logger.error("[-] SSRF check failed. Restricted address: " + addr.getHostAddress());
+                    return false;
+                }
+            }
+            return true;
+        } catch (Exception e) {
+            logger.error("[-] SSRF check failed. " + e.getMessage());
+            return false;
+        }
+    }
+
+
+    private static boolean isRestrictedAddress(InetAddress addr) {
+        if (addr.isAnyLocalAddress() || addr.isLoopbackAddress() || addr.isLinkLocalAddress()
+                || addr.isSiteLocalAddress() || addr.isMulticastAddress()) {
+            return true;
+        }
+        byte[] b = addr.getAddress();
+        if (b.length == 4) {
+            // 100.64.0.0/10 carrier-grade NAT (also covers some cloud metadata addresses)
+            return (b[0] & 0xFF) == 100 && (b[1] & 0xC0) == 64;
+        }
+        // fc00::/7 IPv6 unique local addresses
+        return (b[0] & 0xFE) == 0xFC;
     }
 
 
@@ -289,12 +340,12 @@ public class SSRFChecker {
      */
     private static String url2host(String url) {
         try {
-            // use URI instead of URL
-            URI u = new URI(url);
-            if (SecurityUtil.isHttp(url)) {
-                return u.getHost();
+            // Only parse http/https urls. Use URI instead of URL.
+            if (!SecurityUtil.isHttp(url)) {
+                return "";
             }
-            return "";
+            URI u = new URI(url);
+            return u.getHost();
         } catch (Exception e) {
             return "";
         }

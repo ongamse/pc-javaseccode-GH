@@ -105,6 +105,11 @@ public class URLWhiteList {
             return;
         }
 
+        // Reject urls that do not resolve to a public host (loopback, link-local, private ranges, ...).
+        if (!SecurityUtil.isSafeUrl(url)) {
+            return;
+        }
+
         URL u = new URL(url);
         String host = u.getHost();
         logger.info("host:  " + host);

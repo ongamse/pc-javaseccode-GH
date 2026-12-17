@@ -39,9 +39,13 @@ public class SecurityUtil {
      * @return host
      */
     public static String gethost(String url) {
+        if (null == url || !isHttp(url)) {
+            return "";
+        }
         try {
             URI uri = new URI(url);
-            return uri.getHost().toLowerCase();
+            String host = uri.getHost();
+            return null == host ? "" : host.toLowerCase();
         } catch (URISyntaxException e) {
             return "";
         }
@@ -147,6 +151,17 @@ public class SecurityUtil {
             return false;
         }
         return !SSRFChecker.isInternalIpByUrl(url);
+    }
+
+    /**
+     * Check that a url is http/https and that its host only resolves to public addresses.
+     * The caller must disable redirects (or re-check every hop) when requesting the url.
+     *
+     * @param url The url that needs to check.
+     * @return Safe url returns true. Dangerous url returns false.
+     */
+    public static boolean isSafeUrl(String url) {
+        return SSRFChecker.isSafeUrl(url);
     }
 
     /**
