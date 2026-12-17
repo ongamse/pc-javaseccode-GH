@@ -264,6 +264,20 @@ public class SecurityUtil {
         return sb.toString();
     }
 
+    /**
+     * Remove CR and LF characters so that untrusted data cannot split an HTTP response
+     * header (CRLF injection). The servlet container has already decoded the value.
+     *
+     * @param value untrusted value that will be placed into an HTTP header
+     * @return value without CR/LF; null if value is null
+     */
+    public static String stripCRLF(String value) {
+        if (value == null) {
+            return null;
+        }
+        return value.replace("\r", "").replace("\n", "");
+    }
+
     public static void main(String[] args) {
     }
 
