@@ -39,9 +39,13 @@ public class SecurityUtil {
      * @return host
      */
     public static String gethost(String url) {
+        if (null == url || !isHttp(url)) {
+            return "";
+        }
         try {
             URI uri = new URI(url);
-            return uri.getHost().toLowerCase();
+            String host = uri.getHost();
+            return null == host ? "" : host.toLowerCase();
         } catch (URISyntaxException e) {
             return "";
         }
@@ -150,6 +154,17 @@ public class SecurityUtil {
     }
 
     /**
+     * Check that a url is http/https and that its host only resolves to public addresses.
+     * The caller must disable redirects (or re-check every hop) when requesting the url.
+     *
+     * @param url The url that needs to check.
+     * @return Safe url returns true. Dangerous url returns false.
+     */
+    public static boolean isSafeUrl(String url) {
+        return SSRFChecker.isSafeUrl(url);
+    }
+
+    /**
      * Check ssrf by hook socket. Start socket hook.
      *
      * @author liergou @ 2020-04-04 02:15
@@ -247,6 +262,55 @@ public class SecurityUtil {
         }
 
         return sb.toString();
+    }
+
+    /**
+     * Remove CR and LF characters so that untrusted data cannot split an HTTP response
+     * header (CRLF injection). The servlet container has already decoded the value.
+     *
+     * @param value untrusted value that will be placed into an HTTP header
+     * @return value without CR/LF; null if value is null
+     */
+    public static String stripCRLF(String value) {
+        if (value == null) {
+            return null;
+        }
+        return value.replace("\r", "").replace("\n", "");
+    }
+
+    /**
+     * Validate an untrusted redirect destination. Only a same-origin absolute path
+     * (<code>/path</code>) or an http/https url whose host passes {@link #checkURL(String)}
+     * is accepted. Backslashes, whitespace/control characters, protocol-relative
+     * (<code>//host</code>) urls and userinfo (<code>user@host</code>) are rejected.
+     *
+     * @param url untrusted redirect destination
+     * @return the url when it is a safe redirect destination; otherwise null
+     */
+    public static String safeRedirectUrl(String url) {
+        if (url == null || url.isEmpty()) {
+            return null;
+        }
+        for (int i = 0; i < url.length(); i++) {
+            char c = url.charAt(i);
+            if (c <= 0x20 || c == 0x7f || c == '\\') {
+                return null;
+            }
+        }
+        if (url.charAt(0) == '/') {
+            return (url.length() > 1 && url.charAt(1) == '/') ? null : url;
+        }
+        if (!isHttp(url)) {
+            return null;
+        }
+        try {
+            if (new URI(url).getRawUserInfo() != null) {
+                return null;
+            }
+        } catch (URISyntaxException e) {
+            return null;
+        }
+        return checkURL(url);
     }
 
     public static void main(String[] args) {

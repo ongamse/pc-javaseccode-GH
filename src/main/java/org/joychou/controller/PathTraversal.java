@@ -7,10 +7,11 @@ import org.slf4j.LoggerFactory;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 
 @RestController
@@ -40,9 +41,29 @@ public class PathTraversal {
         logger.info("Working directory: " + System.getProperty("user.dir"));
         logger.info("File path: " + imgFile);
 
-        File f = new File(imgFile);
-        if (f.exists() && !f.isDirectory()) {
-            byte[] data = Files.readAllBytes(Paths.get(imgFile));
+        if (imgFile == null) {
+            return "File doesn't exist or is not a file.";
+        }
+
+        // Only files located below the working directory may be read.
+        Path baseDir = Paths.get(System.getProperty("user.dir")).toAbsolutePath().normalize();
+        Path target;
+        try {
+            target = baseDir.resolve(imgFile).normalize();
+        } catch (InvalidPathException e) {
+            return "File doesn't exist or is not a file.";
+        }
+        if (!target.startsWith(baseDir)) {
+            return "Bad boy. Illegal file path.";
+        }
+
+        if (Files.exists(target) && !Files.isDirectory(target)) {
+            // Resolve symlinks so a link inside baseDir cannot point outside of it.
+            Path realTarget = target.toRealPath();
+            if (!realTarget.startsWith(baseDir.toRealPath())) {
+                return "Bad boy. Illegal file path.";
+            }
+            byte[] data = Files.readAllBytes(realTarget);
             return new String(Base64.encodeBase64(data));
         } else {
             return "File doesn't exist or is not a file.";

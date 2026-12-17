@@ -5,7 +5,7 @@ import javax.servlet.http.HttpServletRequest;
 import java.io.*;
 
 import com.google.common.base.Preconditions;
-import org.springframework.web.util.HtmlUtils;
+import java.util.regex.Pattern;
 
 public class WebUtils {
 
@@ -27,8 +27,19 @@ public class WebUtils {
     }
 
 
+    // A JSONP callback must be a plain JavaScript identifier path such as "cb" or "jQuery_1.cb".
+    private static final Pattern JSONP_CALLBACK = Pattern.compile(
+            "^[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)*$");
+
+    public static boolean isSafeJsonpCallback(String callback) {
+        return callback != null && callback.length() <= 128 && JSONP_CALLBACK.matcher(callback).matches();
+    }
+
     public static String json2Jsonp(String callback, String jsonStr) {
-        return HtmlUtils.htmlEscape(callback) + "(" + jsonStr + ")";
+        if (!isSafeJsonpCallback(callback)) {
+            throw new IllegalArgumentException("Illegal jsonp callback");
+        }
+        return callback + "(" + jsonStr + ")";
     }
 
 
