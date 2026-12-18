@@ -5,6 +5,9 @@ import java.net.InetAddress;
 import java.net.URI;
 import java.net.URL;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
 
 import org.apache.commons.lang.StringUtils;
 import org.apache.commons.net.util.SubnetUtils;
@@ -66,7 +69,7 @@ public class SSRFChecker {
         try {
             do {
                 // 判断当前请求的URL是否是内网ip
-                if (isInternalIpByUrl(finalUrl)) {
+                if (!isSafeOutboundUrl(finalUrl)) {
                     logger.error("[-] SSRF check failed. Dangerous url: " + finalUrl);
                     return false;  // 内网ip直接return，非内网ip继续判断是否有重定向
                 }
@@ -132,17 +135,153 @@ public class SSRFChecker {
             return true;
         }
 
-        ArrayList<String> blackSubnets = WebConfig.getSsrfBlockIps();
-        for (String subnet : blackSubnets) {
-            SubnetUtils utils = new SubnetUtils(subnet);
-            if (utils.getInfo().isInRange(strIP)) {
-                logger.error("[-] SSRF check failed. Internal IP: " + strIP);
-                return true;
+        InetAddress addr;
+        try {
+            // strIP is always an IP literal here, so no DNS request is sent.
+            addr = InetAddress.getByName(strIP);
+        } catch (Exception e) {
+            logger.error("[-] SSRF check failed. Illegal IP: " + strIP);
+            return true;
+        }
+
+        // Loopback, wildcard, link-local (169.254.0.0/16 incl. cloud metadata, fe80::/10),
+        // site-local (RFC1918) and multicast addresses are never valid outbound targets.
+        if (addr.isAnyLocalAddress() || addr.isLoopbackAddress() || addr.isLinkLocalAddress()
+                || addr.isSiteLocalAddress() || addr.isMulticastAddress()) {
+            logger.error("[-] SSRF check failed. Internal IP: " + strIP);
+            return true;
+        }
+
+        byte[] raw = addr.getAddress();
+        // IPv6 unique local addresses fc00::/7
+        if (raw.length == 16 && (raw[0] & 0xfe) == 0xfc) {
+            logger.error("[-] SSRF check failed. Internal IP: " + strIP);
+            return true;
+        }
+        // Carrier-grade NAT 100.64.0.0/10
+        if (raw.length == 4 && (raw[0] & 0xff) == 100 && (raw[1] & 0xc0) == 64) {
+            logger.error("[-] SSRF check failed. Internal IP: " + strIP);
+            return true;
+        }
+
+        if (raw.length == 4) {
+            String ipv4 = addr.getHostAddress();
+            ArrayList<String> blackSubnets = WebConfig.getSsrfBlockIps();
+            for (String subnet : blackSubnets) {
+                SubnetUtils utils = new SubnetUtils(subnet);
+                if (utils.getInfo().isInRange(ipv4)) {
+                    logger.error("[-] SSRF check failed. Internal IP: " + strIP);
+                    return true;
+                }
             }
         }
 
         return false;
 
+    }
+
+
+    /**
+     * Check whether an outbound request to the url is allowed: the url must be http/https, and every
+     * address the host resolves to must be a public address. Callers must also disable automatic
+     * redirects (or validate every hop) on the client that sends the request.
+     *
+     * @param url the url need to check
+     * @return Safe url returns true. Dangerous or illegal url returns false.
+     */
+    public static boolean isSafeOutboundUrl(String url) {
+        if (null == url) {
+            return false;
+        }
+        if (isInternalIpByUrl(url)) {
+            return false;
+        }
+        try {
+            String host = url2host(url);
+            for (InetAddress address : InetAddress.getAllByName(host)) {
+                if (isInternalIp(address.getHostAddress())) {
+                    return false;
+                }
+            }
+        } catch (Exception e) {
+            logger.error("isSafeOutboundUrl exception " + e.getMessage());
+            return false;
+        }
+        return true;
+    }
+
+
+    private static final Set<String> JDBC_PG_PARAMS = new HashSet<>(Arrays.asList(
+            "user", "password", "ssl", "sslmode", "connecttimeout", "logintimeout", "sockettimeout",
+            "applicationname"));
+    private static final Set<String> JDBC_DB2_PARAMS = new HashSet<>(Arrays.asList(
+            "user", "password", "logintimeout"));
+
+
+    /**
+     * Check a user supplied jdbc url. Only <code>jdbc:postgresql://</code> and <code>jdbc:db2://</code>
+     * are allowed, the host must resolve to public addresses only, and only a small allowlist of
+     * harmless connection properties is accepted (so properties such as socketFactory / sslfactory /
+     * loggerFile that instantiate arbitrary classes or write files are rejected).
+     *
+     * @param jdbcUrl     the jdbc url
+     * @param subProtocol <code>postgresql</code> or <code>db2</code>
+     * @return Safe jdbc url returns true. Otherwise returns false.
+     */
+    public static boolean isSafeJdbcUrl(String jdbcUrl, String subProtocol) {
+        if (null == jdbcUrl || null == subProtocol) {
+            return false;
+        }
+        boolean postgres = "postgresql".equals(subProtocol);
+        if (!postgres && !"db2".equals(subProtocol)) {
+            return false;
+        }
+        String prefix = "jdbc:" + subProtocol + "://";
+        if (!jdbcUrl.startsWith(prefix)) {
+            return false;
+        }
+
+        try {
+            URI uri = new URI(jdbcUrl.substring("jdbc:".length()));
+            String host = uri.getHost();
+            if (null == host || host.isEmpty() || null != uri.getUserInfo()) {
+                return false;
+            }
+            if (!isSafeOutboundUrl("http://" + host + "/")) {
+                return false;
+            }
+
+            String[] params;
+            Set<String> allowed;
+            if (postgres) {
+                String query = uri.getRawQuery();
+                params = null == query ? new String[0] : query.split("&");
+                allowed = JDBC_PG_PARAMS;
+            } else {
+                // jdbc:db2://host:port/database:key=value;key=value;
+                String path = null == uri.getRawPath() ? "" : uri.getRawPath();
+                int idx = path.indexOf(':');
+                params = idx < 0 ? new String[0] : path.substring(idx + 1).split(";");
+                allowed = JDBC_DB2_PARAMS;
+                if (null != uri.getRawQuery()) {
+                    return false;
+                }
+            }
+
+            for (String param : params) {
+                if (param.isEmpty()) {
+                    continue;
+                }
+                int eq = param.indexOf('=');
+                String key = eq < 0 ? param : param.substring(0, eq);
+                if (!allowed.contains(key.toLowerCase())) {
+                    return false;
+                }
+            }
+        } catch (Exception e) {
+            return false;
+        }
+        return true;
     }
 
 
@@ -291,7 +430,7 @@ public class SSRFChecker {
         try {
             // use URI instead of URL
             URI u = new URI(url);
-            if (SecurityUtil.isHttp(url)) {
+            if (SecurityUtil.isHttp(url) && null != u.getHost()) {
                 return u.getHost();
             }
             return "";
