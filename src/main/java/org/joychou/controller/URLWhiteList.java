@@ -120,10 +120,17 @@ public class URLWhiteList {
         host = host.toLowerCase();
         logger.info("host:  " + host);
 
+        // The redirect target must also satisfy the project-wide url allowlist / blocklist.
+        String safeUrl = SecurityUtil.checkURL(url);
+        if (safeUrl == null) {
+            return;
+        }
+
         // endsWith .
         for (String domain : domainwhitelist) {
             if (host.endsWith("." + domain)) {
-                res.sendRedirect(url);
+                res.sendRedirect(SecurityUtil.sanitizeHeaderValue(safeUrl));
+                return;
             }
         }
 
