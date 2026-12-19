@@ -109,10 +109,17 @@ public class URLWhiteList {
         String host = u.getHost();
         logger.info("host:  " + host);
 
+        // The url is only used for a redirect of the client (not requested by the server);
+        // refuse urls whose real (RFC 3986) host differs from the host that java.net.URL sees.
+        if (!host.equalsIgnoreCase(SecurityUtil.gethost(url))) {
+            return;
+        }
+
         // endsWith .
         for (String domain : domainwhitelist) {
             if (host.endsWith("." + domain)) {
                 res.sendRedirect(url);
+                return;
             }
         }
 

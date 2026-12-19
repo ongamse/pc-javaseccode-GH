@@ -45,10 +45,30 @@ public class SecurityUtil {
     public static String gethost(String url) {
         try {
             URI uri = new URI(url);
-            return uri.getHost().toLowerCase();
-        } catch (URISyntaxException e) {
+            String scheme = uri.getScheme();
+            String host = uri.getHost();
+            // Only http/https URLs with a real host are accepted; anything else has no host.
+            if (null == host || null == scheme
+                    || !("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))) {
+                return "";
+            }
+            return host.toLowerCase();
+        } catch (URISyntaxException | NullPointerException e) {
             return "";
         }
+    }
+
+
+    /**
+     * Check that a URL is safe to be requested by the server: http/https only, a real host,
+     * no user info, and the host does not resolve to an internal / loopback / link-local /
+     * metadata address.
+     *
+     * @param url url to be requested
+     * @return true if the URL may be requested
+     */
+    public static boolean checkOutboundUrl(String url) {
+        return SSRFChecker.isSafeHttpUrl(url);
     }
 
 
