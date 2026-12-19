@@ -5,6 +5,7 @@ import org.joychou.security.SecurityUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.util.HtmlUtils;
 
 import javax.servlet.http.HttpServletResponse;
 import java.io.IOException;
@@ -108,10 +109,20 @@ public class URLWhiteList {
         String host = u.getHost();
         logger.info("host:  " + host);
 
+        // The url is only used for a redirect of the client (not requested by the server);
+        // refuse urls whose real (RFC 3986) host differs from the host that java.net.URL sees.
+        if (!host.equalsIgnoreCase(SecurityUtil.gethost(url))) {
+            return;
+        }
+
         // endsWith .
         for (String domain : domainwhitelist) {
             if (host.endsWith("." + domain)) {
-                res.sendRedirect(url);
+                String safeUrl = SecurityUtil.safeRedirectUrl(url);
+                if (safeUrl != null) {
+                    res.sendRedirect(safeUrl);
+                }
+                return;
             }
         }
 
@@ -135,9 +146,9 @@ public class URLWhiteList {
 
         for (String whiteHost: whiteDomainlists){
             if (whiteHost.startsWith(".") && host.endsWith(whiteHost)) {
-                return url;
+                return HtmlUtils.htmlEscape(url);
             } else if (!whiteHost.startsWith(".") && host.equals(whiteHost)) {
-                return url;
+                return HtmlUtils.htmlEscape(url);
             }
         }
 

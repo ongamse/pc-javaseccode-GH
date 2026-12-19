@@ -66,7 +66,7 @@ public class SSRFChecker {
         try {
             do {
                 // 判断当前请求的URL是否是内网ip
-                if (isInternalIpByUrl(finalUrl)) {
+                if (!isSafeHttpUrl(finalUrl)) {
                     logger.error("[-] SSRF check failed. Dangerous url: " + finalUrl);
                     return false;  // 内网ip直接return，非内网ip继续判断是否有重定向
                 }
@@ -132,17 +132,69 @@ public class SSRFChecker {
             return true;
         }
 
-        ArrayList<String> blackSubnets = WebConfig.getSsrfBlockIps();
-        for (String subnet : blackSubnets) {
-            SubnetUtils utils = new SubnetUtils(subnet);
-            if (utils.getInfo().isInRange(strIP)) {
-                logger.error("[-] SSRF check failed. Internal IP: " + strIP);
-                return true;
+        // Built-in checks (IPv4 and IPv6): loopback, any-local, link-local (incl. 169.254.169.254
+        // metadata), site-local, multicast, IPv6 unique-local and carrier-grade NAT 100.64.0.0/10.
+        InetAddress addr;
+        try {
+            addr = InetAddress.getByName(strIP);  // strIP is an IP literal, no DNS lookup
+        } catch (Exception e) {
+            logger.error("[-] SSRF check failed. Illegal IP: " + strIP);
+            return true;
+        }
+        if (addr.isAnyLocalAddress() || addr.isLoopbackAddress() || addr.isLinkLocalAddress()
+                || addr.isSiteLocalAddress() || addr.isMulticastAddress()) {
+            logger.error("[-] SSRF check failed. Internal IP: " + strIP);
+            return true;
+        }
+        byte[] raw = addr.getAddress();
+        boolean carrierGradeNat = raw.length == 4 && (raw[0] & 0xFF) == 100 && (raw[1] & 0xC0) == 0x40;
+        boolean uniqueLocalV6 = raw.length == 16 && (raw[0] & 0xFE) == 0xFC;
+        if (carrierGradeNat || uniqueLocalV6) {
+            logger.error("[-] SSRF check failed. Internal IP: " + strIP);
+            return true;
+        }
+
+        // Configured blacklist subnets (IPv4 only).
+        if (raw.length == 4) {
+            ArrayList<String> blackSubnets = WebConfig.getSsrfBlockIps();
+            for (String subnet : blackSubnets) {
+                SubnetUtils utils = new SubnetUtils(subnet);
+                if (utils.getInfo().isInRange(addr.getHostAddress())) {
+                    logger.error("[-] SSRF check failed. Internal IP: " + strIP);
+                    return true;
+                }
             }
         }
 
         return false;
 
+    }
+
+
+    /**
+     * Check that a URL may be requested by the server: the scheme must be http or https,
+     * it must have a host and no user info, and the host must not resolve to an internal IP.
+     *
+     * @param url url to check
+     * @return true if the url is safe to request, otherwise false
+     */
+    public static boolean isSafeHttpUrl(String url) {
+        if (null == url) {
+            return false;
+        }
+        try {
+            URI u = new URI(url);
+            String scheme = u.getScheme();
+            if (null == scheme || !("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))) {
+                return false;
+            }
+            if (null == u.getHost() || null != u.getUserInfo()) {
+                return false;
+            }
+        } catch (Exception e) {
+            return false;
+        }
+        return !isInternalIpByUrl(url);
     }
 
 
@@ -291,8 +343,10 @@ public class SSRFChecker {
         try {
             // use URI instead of URL
             URI u = new URI(url);
-            if (SecurityUtil.isHttp(url)) {
-                return u.getHost();
+            String scheme = u.getScheme();
+            if (null != scheme && ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))) {
+                String host = u.getHost();
+                return null == host ? "" : host;
             }
             return "";
         } catch (Exception e) {

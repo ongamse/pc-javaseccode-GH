@@ -12,6 +12,10 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URLDecoder;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 
@@ -19,6 +23,42 @@ public class SecurityUtil {
 
     private static final Pattern FILTER_PATTERN = Pattern.compile("^[a-zA-Z0-9_/\\.-]+$");
     private static Logger logger = LoggerFactory.getLogger(SecurityUtil.class);
+
+
+    /**
+     * Remove CR, LF and other control characters (except horizontal tab) from a value
+     * that is going to be written into an HTTP header, to prevent header injection /
+     * response splitting.
+     *
+     * @param value untrusted header value
+     * @return the value without control characters; null stays null
+     */
+    public static String sanitizeHeaderValue(String value) {
+        if (value == null) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if ((c < 0x20 && c != '\t') || c == 0x7f || c == 0x85 || c == 0x2028 || c == 0x2029) {
+                continue;
+            }
+            sb.append(c);
+        }
+        return sb.toString();
+    }
+
+
+    /**
+     * Determine if a value can be written into an HTTP header unchanged (no CR/LF or
+     * other control characters).
+     *
+     * @param value untrusted header value
+     * @return true if the value is null or contains no control characters
+     */
+    public static boolean isSafeHeaderValue(String value) {
+        return value == null || value.equals(sanitizeHeaderValue(value));
+    }
 
 
     /**
@@ -41,10 +81,30 @@ public class SecurityUtil {
     public static String gethost(String url) {
         try {
             URI uri = new URI(url);
-            return uri.getHost().toLowerCase();
-        } catch (URISyntaxException e) {
+            String scheme = uri.getScheme();
+            String host = uri.getHost();
+            // Only http/https URLs with a real host are accepted; anything else has no host.
+            if (null == host || null == scheme
+                    || !("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))) {
+                return "";
+            }
+            return host.toLowerCase();
+        } catch (URISyntaxException | NullPointerException e) {
             return "";
         }
+    }
+
+
+    /**
+     * Check that a URL is safe to be requested by the server: http/https only, a real host,
+     * no user info, and the host does not resolve to an internal / loopback / link-local /
+     * metadata address.
+     *
+     * @param url url to be requested
+     * @return true if the URL may be requested
+     */
+    public static boolean checkOutboundUrl(String url) {
+        return SSRFChecker.isSafeHttpUrl(url);
     }
 
 
@@ -96,6 +156,73 @@ public class SecurityUtil {
             return null;
         } catch (NullPointerException e) {
             logger.error(e.toString());
+            return null;
+        }
+    }
+
+
+    /**
+     * Validate a CORS request Origin against the project domain allowlist
+     * (see {@link #checkURL(String)}). The Origin must be a bare
+     * scheme://host[:port] value: no user info, path, query or fragment, and no control characters.
+     *
+     * @param origin value of the Origin request header (untrusted, may be null)
+     * @return the origin if it may be echoed in Access-Control-Allow-Origin; otherwise null
+     */
+    public static String checkCorsOrigin(String origin) {
+        if (null == origin || origin.isEmpty() || !isSafeHeaderValue(origin)) {
+            return null;
+        }
+        try {
+            URI uri = new URI(origin);
+            if (uri.getRawUserInfo() != null || uri.getRawQuery() != null || uri.getRawFragment() != null) {
+                return null;
+            }
+            String path = uri.getRawPath();
+            if (path != null && !path.isEmpty()) {
+                return null;
+            }
+        } catch (URISyntaxException e) {
+            return null;
+        }
+        return checkURL(origin);
+    }
+
+
+    /**
+     * Validate a redirect target taken from untrusted input. Only two kinds of targets are
+     * accepted: a same-site absolute path (starts with a single "/"), or an absolute http/https
+     * URL whose host passes {@link #checkURL(String)} (safe/block domain lists).
+     * Backslashes, whitespace/control characters (which browsers strip or normalise),
+     * user info, protocol-relative ("//host") and non-http schemes are rejected.
+     *
+     * @param url untrusted redirect target
+     * @return the original url if it is a safe redirect target; otherwise null
+     */
+    public static String safeRedirectUrl(String url) {
+        if (null == url || url.isEmpty()) {
+            return null;
+        }
+        for (int i = 0; i < url.length(); i++) {
+            char c = url.charAt(i);
+            if (c <= 0x20 || c == 0x7f || c == '\\') {
+                return null;
+            }
+        }
+        try {
+            URI uri = new URI(url);
+            if (url.startsWith("/")) {
+                // same-site path only: no "//host", no scheme/authority
+                if (url.startsWith("//") || uri.getScheme() != null || uri.getRawAuthority() != null) {
+                    return null;
+                }
+                return url;
+            }
+            if (uri.getRawUserInfo() != null) {
+                return null;
+            }
+            return checkURL(url);
+        } catch (URISyntaxException e) {
             return null;
         }
     }
@@ -205,6 +332,43 @@ public class SecurityUtil {
         }
 
         return input;
+    }
+
+
+    /**
+     * Commands that may be run on behalf of a remote caller (bare names only, no paths).
+     */
+    private static final Set<String> SAFE_COMMANDS = Collections.unmodifiableSet(
+            new HashSet<String>(Arrays.asList("whoami", "id", "hostname", "uname", "date", "pwd", "ls")));
+
+
+    /**
+     * Turn a user supplied command line into an argv array that can be passed to
+     * ProcessBuilder / Runtime.exec(String[]) without a shell.
+     * The program must be in the allowlist and every argument must match the strict
+     * cmdFilter pattern. Arguments starting with "-" are only allowed as plain options.
+     *
+     * @param cmd command line, for example "ls -la /tmp"
+     * @return argv array, or null if the command is not allowed
+     */
+    public static String[] safeCommand(String cmd) {
+        if (null == cmd) {
+            return null;
+        }
+        String trimmed = cmd.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        String[] argv = trimmed.split("\\s+");
+        if (!SAFE_COMMANDS.contains(argv[0])) {
+            return null;
+        }
+        for (int i = 1; i < argv.length; i++) {
+            if (null == cmdFilter(argv[i])) {
+                return null;
+            }
+        }
+        return argv;
     }
 
 

@@ -7,10 +7,11 @@ import org.slf4j.LoggerFactory;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 
 @RestController
@@ -40,12 +41,41 @@ public class PathTraversal {
         logger.info("Working directory: " + System.getProperty("user.dir"));
         logger.info("File path: " + imgFile);
 
-        File f = new File(imgFile);
-        if (f.exists() && !f.isDirectory()) {
-            byte[] data = Files.readAllBytes(Paths.get(imgFile));
+        Path target = resolveInWorkingDir(imgFile);
+        if (target == null) {
+            return "Bad boy. Illegal file path.";
+        }
+
+        if (Files.isRegularFile(target)) {
+            // Re-check after symlink resolution so a link cannot escape the base directory.
+            Path realBase = Paths.get(System.getProperty("user.dir")).toRealPath();
+            if (!target.toRealPath().startsWith(realBase)) {
+                return "Bad boy. Illegal file path.";
+            }
+            byte[] data = Files.readAllBytes(target);
             return new String(Base64.encodeBase64(data));
         } else {
             return "File doesn't exist or is not a file.";
+        }
+    }
+
+    /**
+     * Resolve a user supplied path against the working directory.
+     *
+     * @param imgFile user supplied path
+     * @return normalized absolute path inside the working directory; null if it escapes it
+     */
+    private static Path resolveInWorkingDir(String imgFile) {
+        if (imgFile == null) {
+            return null;
+        }
+        try {
+            Path base = Paths.get(System.getProperty("user.dir")).toAbsolutePath().normalize();
+            // An absolute imgFile replaces base in resolve() and is then rejected by startsWith().
+            Path target = base.resolve(imgFile).normalize();
+            return target.startsWith(base) ? target : null;
+        } catch (InvalidPathException e) {
+            return null;
         }
     }
 
