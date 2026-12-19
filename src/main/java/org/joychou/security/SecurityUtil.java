@@ -162,6 +162,45 @@ public class SecurityUtil {
 
 
     /**
+     * Validate a redirect target taken from untrusted input. Only two kinds of targets are
+     * accepted: a same-site absolute path (starts with a single "/"), or an absolute http/https
+     * URL whose host passes {@link #checkURL(String)} (safe/block domain lists).
+     * Backslashes, whitespace/control characters (which browsers strip or normalise),
+     * user info, protocol-relative ("//host") and non-http schemes are rejected.
+     *
+     * @param url untrusted redirect target
+     * @return the original url if it is a safe redirect target; otherwise null
+     */
+    public static String safeRedirectUrl(String url) {
+        if (null == url || url.isEmpty()) {
+            return null;
+        }
+        for (int i = 0; i < url.length(); i++) {
+            char c = url.charAt(i);
+            if (c <= 0x20 || c == 0x7f || c == '\\') {
+                return null;
+            }
+        }
+        try {
+            URI uri = new URI(url);
+            if (url.startsWith("/")) {
+                // same-site path only: no "//host", no scheme/authority
+                if (url.startsWith("//") || uri.getScheme() != null || uri.getRawAuthority() != null) {
+                    return null;
+                }
+                return url;
+            }
+            if (uri.getRawUserInfo() != null) {
+                return null;
+            }
+            return checkURL(url);
+        } catch (URISyntaxException e) {
+            return null;
+        }
+    }
+
+
+    /**
      * 通过自定义白名单域名处理SSRF漏洞。如果URL范围收敛，强烈建议使用该方案。
      * 这是最简单也最有效的修复方式。因为SSRF都是发起URL请求时造成，大多数场景是图片场景，一般图片的域名都是CDN或者OSS等，所以限定域名白名单即可完成SSRF漏洞修复。
      *
