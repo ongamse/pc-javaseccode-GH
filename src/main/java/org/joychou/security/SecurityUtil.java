@@ -12,6 +12,10 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URLDecoder;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 
@@ -205,6 +209,43 @@ public class SecurityUtil {
         }
 
         return input;
+    }
+
+
+    /**
+     * Commands that may be run on behalf of a remote caller (bare names only, no paths).
+     */
+    private static final Set<String> SAFE_COMMANDS = Collections.unmodifiableSet(
+            new HashSet<String>(Arrays.asList("whoami", "id", "hostname", "uname", "date", "pwd", "ls")));
+
+
+    /**
+     * Turn a user supplied command line into an argv array that can be passed to
+     * ProcessBuilder / Runtime.exec(String[]) without a shell.
+     * The program must be in the allowlist and every argument must match the strict
+     * cmdFilter pattern. Arguments starting with "-" are only allowed as plain options.
+     *
+     * @param cmd command line, for example "ls -la /tmp"
+     * @return argv array, or null if the command is not allowed
+     */
+    public static String[] safeCommand(String cmd) {
+        if (null == cmd) {
+            return null;
+        }
+        String trimmed = cmd.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        String[] argv = trimmed.split("\\s+");
+        if (!SAFE_COMMANDS.contains(argv[0])) {
+            return null;
+        }
+        for (int i = 1; i < argv.length; i++) {
+            if (null == cmdFilter(argv[i])) {
+                return null;
+            }
+        }
+        return argv;
     }
 
 
