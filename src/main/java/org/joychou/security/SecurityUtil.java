@@ -162,6 +162,34 @@ public class SecurityUtil {
 
 
     /**
+     * Validate a CORS request Origin against the project domain allowlist
+     * (see {@link #checkURL(String)}). The Origin must be a bare
+     * scheme://host[:port] value: no user info, path, query or fragment, and no control characters.
+     *
+     * @param origin value of the Origin request header (untrusted, may be null)
+     * @return the origin if it may be echoed in Access-Control-Allow-Origin; otherwise null
+     */
+    public static String checkCorsOrigin(String origin) {
+        if (null == origin || origin.isEmpty() || !isSafeHeaderValue(origin)) {
+            return null;
+        }
+        try {
+            URI uri = new URI(origin);
+            if (uri.getRawUserInfo() != null || uri.getRawQuery() != null || uri.getRawFragment() != null) {
+                return null;
+            }
+            String path = uri.getRawPath();
+            if (path != null && !path.isEmpty()) {
+                return null;
+            }
+        } catch (URISyntaxException e) {
+            return null;
+        }
+        return checkURL(origin);
+    }
+
+
+    /**
      * Validate a redirect target taken from untrusted input. Only two kinds of targets are
      * accepted: a same-site absolute path (starts with a single "/"), or an absolute http/https
      * URL whose host passes {@link #checkURL(String)} (safe/block domain lists).
