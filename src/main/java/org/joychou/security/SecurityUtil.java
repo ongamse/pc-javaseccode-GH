@@ -26,6 +26,42 @@ public class SecurityUtil {
 
 
     /**
+     * Remove CR, LF and other control characters (except horizontal tab) from a value
+     * that is going to be written into an HTTP header, to prevent header injection /
+     * response splitting.
+     *
+     * @param value untrusted header value
+     * @return the value without control characters; null stays null
+     */
+    public static String sanitizeHeaderValue(String value) {
+        if (value == null) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if ((c < 0x20 && c != '\t') || c == 0x7f || c == 0x85 || c == 0x2028 || c == 0x2029) {
+                continue;
+            }
+            sb.append(c);
+        }
+        return sb.toString();
+    }
+
+
+    /**
+     * Determine if a value can be written into an HTTP header unchanged (no CR/LF or
+     * other control characters).
+     *
+     * @param value untrusted header value
+     * @return true if the value is null or contains no control characters
+     */
+    public static boolean isSafeHeaderValue(String value) {
+        return value == null || value.equals(sanitizeHeaderValue(value));
+    }
+
+
+    /**
      * Determine if the URL starts with HTTP.
      *
      * @param url url
