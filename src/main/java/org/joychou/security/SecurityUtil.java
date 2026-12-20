@@ -297,6 +297,27 @@ public class SecurityUtil {
         return sb.toString();
     }
 
+    /**
+     * Remove CR, LF and other control characters (except horizontal tab) from a value
+     * before it is written into an HTTP response header, to prevent CRLF/header injection.
+     *
+     * @param value header value, may be null
+     * @return the sanitized value; null stays null
+     */
+    public static String headerValueFilter(String value) {
+        if (value == null) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            if (ch == '\t' || (ch >= 0x20 && ch != 0x7f)) {
+                sb.append(ch);
+            }
+        }
+        return sb.toString();
+    }
+
     public static void main(String[] args) {
     }
 
