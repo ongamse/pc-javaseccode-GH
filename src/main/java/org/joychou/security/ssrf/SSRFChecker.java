@@ -71,6 +71,10 @@ public class SSRFChecker {
                     return false;  // 内网ip直接return，非内网ip继续判断是否有重定向
                 }
 
+                // only http(s) urls with a validated host reach the request below
+                if (!SecurityUtil.isHttp(finalUrl)) {
+                    return false;
+                }
                 connection = (HttpURLConnection) new URL(finalUrl).openConnection();
                 connection.setInstanceFollowRedirects(false);
                 connection.setUseCaches(false); // 设置为false，手动处理跳转，可以拿到每个跳转的URL
@@ -130,6 +134,25 @@ public class SSRFChecker {
         if (StringUtils.isEmpty(strIP)) {
             logger.error("[-] SSRF check failed. IP is empty. " + strIP);
             return true;
+        }
+
+        // Loopback, link-local (incl. cloud metadata 169.254.169.254), site-local (private),
+        // wildcard and multicast addresses are always internal, including IPv6.
+        try {
+            InetAddress addr = InetAddress.getByName(strIP); // strIP is an ip literal, no dns lookup
+            if (addr.isLoopbackAddress() || addr.isLinkLocalAddress() || addr.isSiteLocalAddress()
+                    || addr.isAnyLocalAddress() || addr.isMulticastAddress()) {
+                logger.error("[-] SSRF check failed. Internal IP: " + strIP);
+                return true;
+            }
+        } catch (Exception e) {
+            logger.error("[-] SSRF check failed. Illegal IP: " + strIP);
+            return true;
+        }
+
+        // SubnetUtils only supports IPv4; IPv6 was already checked above.
+        if (strIP.contains(":")) {
+            return false;
         }
 
         ArrayList<String> blackSubnets = WebConfig.getSsrfBlockIps();
