@@ -12,13 +12,21 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URLDecoder;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 
 public class SecurityUtil {
 
     private static final Pattern FILTER_PATTERN = Pattern.compile("^[a-zA-Z0-9_/\\.-]+$");
-    private static Logger logger = LoggerFactory.getLogger(SecurityUtil.class);
+    private static final Pattern CMD_ARG_PATTERN = Pattern.compile("^[a-zA-Z0-9_/\\.-]+$");
+    private static final Pattern HOST_PATTERN = Pattern.compile("^[a-zA-Z0-9][a-zA-Z0-9\\.-]{0,252}(:[0-9]{1,5})?$");
+    private static final Set<String> CMD_ALLOWLIST = new HashSet<String>(
+            Arrays.asList("whoami", "id", "pwd", "uname", "hostname", "ls"));
+    private static final int CMD_MAX_ARGS = 8;
+    private static Logger logger =LoggerFactory.getLogger(SecurityUtil.class);
 
 
     /**
@@ -41,7 +49,8 @@ public class SecurityUtil {
     public static String gethost(String url) {
         try {
             URI uri = new URI(url);
-            return uri.getHost().toLowerCase();
+            String host = uri.getHost();
+            return host == null ? "" : host.toLowerCase();
         } catch (URISyntaxException e) {
             return "";
         }
@@ -200,11 +209,50 @@ public class SecurityUtil {
 
 
     public static String cmdFilter(String input) {
-        if (!FILTER_PATTERN.matcher(input).matches()) {
+        if (input == null || !FILTER_PATTERN.matcher(input).matches()) {
             return null;
         }
 
         return input;
+    }
+
+
+    /**
+     * Parse a user supplied command line into an argv array without involving a shell.
+     * The program must be in a fixed allowlist and every argument must match a strict
+     * character set. Use the result directly with ProcessBuilder / Runtime.exec(String[]).
+     *
+     * @param cmd the user supplied command line
+     * @return argv array, or null if the command is not allowed
+     */
+    public static String[] cmdArgv(String cmd) {
+        if (cmd == null || cmd.trim().isEmpty()) {
+            return null;
+        }
+        String[] argv = cmd.trim().split("\\s+");
+        if (argv.length > CMD_MAX_ARGS || !CMD_ALLOWLIST.contains(argv[0])) {
+            return null;
+        }
+        for (int i = 1; i < argv.length; i++) {
+            if (!CMD_ARG_PATTERN.matcher(argv[i]).matches()) {
+                return null;
+            }
+        }
+        return argv;
+    }
+
+
+    /**
+     * Check a Host header style value (hostname or IPv4 with optional port).
+     *
+     * @param host host value
+     * @return host if valid, otherwise null
+     */
+    public static String hostFilter(String host) {
+        if (host == null || !HOST_PATTERN.matcher(host).matches()) {
+            return null;
+        }
+        return host;
     }
 
 
@@ -246,6 +294,66 @@ public class SecurityUtil {
             }
         }
 
+        return sb.toString();
+    }
+
+    /**
+     * Validate a redirect target. Only same-origin absolute paths (e.g. /a/b) or
+     * absolute http(s) urls whose host passes {@link #checkURL(String)} are accepted.
+     *
+     * @param url the user supplied redirect target
+     * @return the original url when it is safe to redirect to; otherwise null
+     */
+    public static String safeRedirectURL(String url) {
+        if (url == null || url.isEmpty()) {
+            return null;
+        }
+
+        for (int i = 0; i < url.length(); i++) {
+            char ch = url.charAt(i);
+            if (ch <= 0x20 || ch == 0x7f || ch == '\\') {
+                return null;
+            }
+        }
+
+        if (url.startsWith("/")) {
+            // "//host" and "/\host" are scheme-relative urls to another origin.
+            if (url.startsWith("//")) {
+                return null;
+            }
+            try {
+                URI uri = new URI(url);
+                if (uri.getScheme() != null || uri.getRawAuthority() != null) {
+                    return null;
+                }
+            } catch (URISyntaxException e) {
+                return null;
+            }
+            return url;
+        }
+
+        return checkURL(url);
+    }
+
+
+    /**
+     * Remove CR, LF and other control characters (except horizontal tab) from a value
+     * before it is written into an HTTP response header, to prevent CRLF/header injection.
+     *
+     * @param value header value, may be null
+     * @return the sanitized value; null stays null
+     */
+    public static String headerValueFilter(String value) {
+        if (value == null) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            if (ch == '\t' || (ch >= 0x20 && ch != 0x7f)) {
+                sb.append(ch);
+            }
+        }
         return sb.toString();
     }
 

@@ -55,8 +55,11 @@
                     // alert(r.message);
                     if (r.redirectUrl == '') {
                         location.href = ctx + "index";
-                    } else {
+                    } else if (/^https?:\/\//i.test(r.redirectUrl)) {
+                        // Only follow http(s) URLs; never javascript:/data: URLs.
                         location.href = r.redirectUrl;
+                    } else {
+                        location.href = ctx + "index";
                     }
                 } else {
                     alert(r.message);
