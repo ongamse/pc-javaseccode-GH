@@ -298,6 +298,45 @@ public class SecurityUtil {
     }
 
     /**
+     * Validate a redirect target. Only same-origin absolute paths (e.g. /a/b) or
+     * absolute http(s) urls whose host passes {@link #checkURL(String)} are accepted.
+     *
+     * @param url the user supplied redirect target
+     * @return the original url when it is safe to redirect to; otherwise null
+     */
+    public static String safeRedirectURL(String url) {
+        if (url == null || url.isEmpty()) {
+            return null;
+        }
+
+        for (int i = 0; i < url.length(); i++) {
+            char ch = url.charAt(i);
+            if (ch <= 0x20 || ch == 0x7f || ch == '\\') {
+                return null;
+            }
+        }
+
+        if (url.startsWith("/")) {
+            // "//host" and "/\host" are scheme-relative urls to another origin.
+            if (url.startsWith("//")) {
+                return null;
+            }
+            try {
+                URI uri = new URI(url);
+                if (uri.getScheme() != null || uri.getRawAuthority() != null) {
+                    return null;
+                }
+            } catch (URISyntaxException e) {
+                return null;
+            }
+            return url;
+        }
+
+        return checkURL(url);
+    }
+
+
+    /**
      * Remove CR, LF and other control characters (except horizontal tab) from a value
      * before it is written into an HTTP response header, to prevent CRLF/header injection.
      *
