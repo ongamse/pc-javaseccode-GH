@@ -8,23 +8,44 @@ import org.springframework.web.bind.annotation.RestController;
 
 import org.apache.velocity.app.Velocity;
 
+import org.springframework.http.ResponseEntity;
+
 import java.io.StringWriter;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/ssti")
 public class SSTI {
 
     /**
-     * SSTI of Java velocity. The latest Velocity version still has this problem.
-     * Fix method: Avoid to use Velocity.evaluate method.
-     * <p>
-     * http://localhost:8080/ssti/velocity?template=%23set($e=%22e%22);$e.getClass().forName(%22java.lang.Runtime%22).getMethod(%22getRuntime%22,null).invoke(null,null).exec(%22open%20-a%20Calculator%22)
-     * Open a calculator in MacOS.
+     * Server-side templates that a caller may select by name. The caller never
+     * supplies template text, so attacker-controlled input is never evaluated
+     * as a Velocity template.
+     */
+    private static final Map<String, String> TEMPLATES;
+
+    static {
+        Map<String, String> templates = new HashMap<String, String>();
+        templates.put("author", "Author: $author");
+        templates.put("address", "Address: $address");
+        templates.put("phone", "Phone: $phone");
+        TEMPLATES = Collections.unmodifiableMap(templates);
+    }
+
+    /**
+     * Render a predefined Velocity template selected by name (allowlist).
      *
-     * @param template exp
+     * @param template name of a predefined template: author, address or phone
      */
     @GetMapping("/velocity")
-    public void velocity(String template) {
+    public ResponseEntity<String> velocity(String template) {
+        String templateText = template == null ? null : TEMPLATES.get(template);
+        if (templateText == null) {
+            return ResponseEntity.badRequest().body("Unknown template");
+        }
+
         Velocity.init();
 
         VelocityContext context = new VelocityContext();
@@ -34,6 +55,7 @@ public class SSTI {
         context.put("phone", "555-1337");
 
         StringWriter swOut = new StringWriter();
-        Velocity.evaluate(context, swOut, "test", template);
+        Velocity.evaluate(context, swOut, "test", templateText);
+        return ResponseEntity.ok(swOut.toString());
     }
 }
