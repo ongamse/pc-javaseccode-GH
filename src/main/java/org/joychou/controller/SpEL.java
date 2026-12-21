@@ -1,5 +1,6 @@
 package org.joychou.controller;
 
+import org.joychou.util.WebUtils;
 import org.springframework.expression.EvaluationContext;
 import org.springframework.expression.ExpressionParser;
 import org.springframework.expression.spel.support.SimpleEvaluationContext;
@@ -28,7 +29,7 @@ public class SpEL {
         ExpressionParser parser = new SpelExpressionParser();
         // SimpleEvaluationContext: no type references, constructors or bean references.
         EvaluationContext context = SimpleEvaluationContext.forReadOnlyDataBinding().build();
-        return String.valueOf(parser.parseExpression(expression).getValue(context));
+        return WebUtils.escapeHtml(String.valueOf(parser.parseExpression(expression).getValue(context)));
     }
 
     public static void main(String[] args) {

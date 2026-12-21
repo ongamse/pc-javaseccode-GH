@@ -3,6 +3,7 @@ package org.joychou.util;
 import javax.servlet.http.Cookie;
 import javax.servlet.http.HttpServletRequest;
 import java.io.*;
+import java.util.regex.Pattern;
 
 import com.google.common.base.Preconditions;
 import org.springframework.web.util.HtmlUtils;
@@ -21,14 +22,29 @@ public class WebUtils {
         return s.hasNext() ? s.next() : "";
     }
 
+    // HTML-escape untrusted data before reflecting it in a response body.
+    public static String escapeHtml(String input) {
+        return input == null ? null : HtmlUtils.htmlEscape(input);
+    }
+
     public static String getCookieValueByName(HttpServletRequest request, String cookieName) {
         Cookie cookie = org.springframework.web.util.WebUtils.getCookie(request, cookieName);
         return cookie == null ? null : cookie.getValue();
     }
 
 
+    // JavaScript identifier path only (e.g. "cb" or "ns.cb_1"), so the callback cannot carry script.
+    private static final Pattern JSONP_CALLBACK_PATTERN = Pattern.compile("^[a-zA-Z_$][a-zA-Z0-9_$]*(\\.[a-zA-Z_$][a-zA-Z0-9_$]*)*$");
+
+    public static boolean isValidJsonpCallback(String callback) {
+        return callback != null && callback.length() <= 64 && JSONP_CALLBACK_PATTERN.matcher(callback).matches();
+    }
+
     public static String json2Jsonp(String callback, String jsonStr) {
-        return HtmlUtils.htmlEscape(callback) + "(" + jsonStr + ")";
+        if (!isValidJsonpCallback(callback)) {
+            return "Illegal callback";
+        }
+        return callback + "(" + jsonStr + ")";
     }
 
 
