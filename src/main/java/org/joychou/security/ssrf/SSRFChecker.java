@@ -116,7 +116,56 @@ public class SSRFChecker {
             return true; // 如果域名转换为IP异常，则认为是非法URL
         }
 
-        return isInternalIp(ip);
+        // SubnetUtils only understands IPv4; IPv6 is covered by hasInternalAddress.
+        if (!ip.contains(":") && isInternalIp(ip)) {
+            return true;
+        }
+
+        return hasInternalAddress(host);
+    }
+
+
+    /**
+     * Resolve every address of the host and reject loopback, any-local, link-local (including the
+     * cloud metadata address 169.254.169.254), site-local, multicast and IPv6 unique-local addresses,
+     * as well as any IPv4 address in the configured block list. A host that cannot be resolved is
+     * treated as internal (fail closed).
+     *
+     * @param host host name or ip
+     * @return true if any resolved address is internal or the host cannot be resolved
+     */
+    private static boolean hasInternalAddress(String host) {
+        try {
+            String target = host;
+            if (isOctalIP(target)) {
+                target = decimalIp;
+            }
+            InetAddress[] addresses = InetAddress.getAllByName(target);
+            if (addresses.length == 0) {
+                return true;
+            }
+            for (InetAddress address : addresses) {
+                if (address.isAnyLocalAddress() || address.isLoopbackAddress()
+                        || address.isLinkLocalAddress() || address.isSiteLocalAddress()
+                        || address.isMulticastAddress()) {
+                    logger.error("[-] SSRF check failed. Internal IP: " + address.getHostAddress());
+                    return true;
+                }
+                byte[] raw = address.getAddress();
+                // IPv6 unique local addresses fc00::/7
+                if (raw.length == 16 && (raw[0] & 0xfe) == 0xfc) {
+                    logger.error("[-] SSRF check failed. Internal IP: " + address.getHostAddress());
+                    return true;
+                }
+                if (raw.length == 4 && isInternalIp(address.getHostAddress())) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (Exception e) {
+            logger.error("hasInternalAddress exception " + e.getMessage());
+            return true;
+        }
     }
 
 
@@ -289,12 +338,14 @@ public class SSRFChecker {
      */
     private static String url2host(String url) {
         try {
+            // only parse http/https urls; reject everything else before parsing
+            if (url == null || !SecurityUtil.isHttp(url)) {
+                return "";
+            }
             // use URI instead of URL
             URI u = new URI(url);
-            if (SecurityUtil.isHttp(url)) {
-                return u.getHost();
-            }
-            return "";
+            String host = u.getHost();
+            return host == null ? "" : host;
         } catch (Exception e) {
             return "";
         }

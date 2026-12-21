@@ -3,6 +3,7 @@ package org.joychou.security;
 import org.joychou.config.WebConfig;
 import org.joychou.security.ssrf.SSRFChecker;
 import org.joychou.security.ssrf.SocketHook;
+import org.joychou.util.WebUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -12,12 +13,16 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URLDecoder;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.regex.Pattern;
 
 
 public class SecurityUtil {
 
     private static final Pattern FILTER_PATTERN = Pattern.compile("^[a-zA-Z0-9_/\\.-]+$");
+    private static final List<String> ALLOWED_COMMANDS = Arrays.asList(
+            "whoami", "id", "date", "pwd", "hostname", "uname", "uptime", "ls");
     private static Logger logger = LoggerFactory.getLogger(SecurityUtil.class);
 
 
@@ -98,6 +103,44 @@ public class SecurityUtil {
             logger.error(e.toString());
             return null;
         }
+    }
+
+
+    /**
+     * Validate a CORS request Origin against the safe-domain allowlist ({@link #checkURL(String)}).
+     * Null, header-injection characters (CR/LF/control), non-http(s) origins (including the literal
+     * "null" origin) and non-allowlisted hosts are rejected.
+     *
+     * @param origin the value of the Origin request header
+     * @return the origin when it may be echoed in Access-Control-Allow-Origin; otherwise null
+     */
+    public static String checkCorsOrigin(String origin) {
+        if (origin == null || WebUtils.hasHeaderInjectionChars(origin)) {
+            return null;
+        }
+        return checkURL(origin);
+    }
+
+
+    /**
+     * Validate a redirect target. Allowed: a same-site absolute path (single leading slash) or an
+     * http/https url accepted by {@link #checkURL(String)} (safe-domain allowlist). Protocol-relative
+     * urls (//host), backslashes, control characters (CR/LF) and non-http(s) schemes are rejected.
+     *
+     * @param url the redirect target
+     * @return the url when it is safe to redirect to; otherwise null
+     */
+    public static String checkRedirectURL(String url) {
+        if (url == null || url.isEmpty()) {
+            return null;
+        }
+        if (WebUtils.hasHeaderInjectionChars(url) || url.indexOf('\\') != -1) {
+            return null;
+        }
+        if (url.charAt(0) == '/') {
+            return url.startsWith("//") ? null : url;
+        }
+        return checkURL(url);
     }
 
 
@@ -205,6 +248,35 @@ public class SecurityUtil {
         }
 
         return input;
+    }
+
+
+    /**
+     * Parse a user supplied command line into an argv array that can be passed to
+     * {@link ProcessBuilder} without a shell. The executable must be in a fixed allowlist
+     * and every argument must match {@link #cmdFilter(String)}.
+     *
+     * @param cmdLine command line, e.g. "ls -la /tmp"
+     * @return argv array, or null if the command is empty, not allowlisted or has illegal arguments
+     */
+    public static String[] safeCmdArgv(String cmdLine) {
+        if (cmdLine == null) {
+            return null;
+        }
+        String trimmed = cmdLine.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        String[] argv = trimmed.split("\\s+");
+        if (!ALLOWED_COMMANDS.contains(argv[0])) {
+            return null;
+        }
+        for (int i = 1; i < argv.length; i++) {
+            if (cmdFilter(argv[i]) == null) {
+                return null;
+            }
+        }
+        return argv;
     }
 
 
