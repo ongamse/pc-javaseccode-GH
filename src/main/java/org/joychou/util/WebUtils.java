@@ -27,6 +27,21 @@ public class WebUtils {
         return input == null ? null : HtmlUtils.htmlEscape(input);
     }
 
+    // True when the value contains CR, LF or any other control character, so it must not be
+    // written into an HTTP response header (CRLF / header injection). null is not unsafe.
+    public static boolean hasHeaderInjectionChars(String value) {
+        if (value == null) {
+            return false;
+        }
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if ((c < 0x20 && c != '\t') || c == 0x7f || c == 0x85 || c == 0x2028 || c == 0x2029) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public static String getCookieValueByName(HttpServletRequest request, String cookieName) {
         Cookie cookie = org.springframework.web.util.WebUtils.getCookie(request, cookieName);
         return cookie == null ? null : cookie.getValue();
