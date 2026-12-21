@@ -3,6 +3,7 @@ package org.joychou.security;
 import org.joychou.config.WebConfig;
 import org.joychou.security.ssrf.SSRFChecker;
 import org.joychou.security.ssrf.SocketHook;
+import org.joychou.util.WebUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -102,6 +103,28 @@ public class SecurityUtil {
             logger.error(e.toString());
             return null;
         }
+    }
+
+
+    /**
+     * Validate a redirect target. Allowed: a same-site absolute path (single leading slash) or an
+     * http/https url accepted by {@link #checkURL(String)} (safe-domain allowlist). Protocol-relative
+     * urls (//host), backslashes, control characters (CR/LF) and non-http(s) schemes are rejected.
+     *
+     * @param url the redirect target
+     * @return the url when it is safe to redirect to; otherwise null
+     */
+    public static String checkRedirectURL(String url) {
+        if (url == null || url.isEmpty()) {
+            return null;
+        }
+        if (WebUtils.hasHeaderInjectionChars(url) || url.indexOf('\\') != -1) {
+            return null;
+        }
+        if (url.charAt(0) == '/') {
+            return url.startsWith("//") ? null : url;
+        }
+        return checkURL(url);
     }
 
 
