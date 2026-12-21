@@ -30,15 +30,24 @@ public class Cors {
             response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
             return "Invalid origin.";
         }
-        response.setHeader("Access-Control-Allow-Origin", origin); // set origin from header
-        response.setHeader("Access-Control-Allow-Credentials", "true");  // allow cookie
+        // only echo allowlisted origins; credentials only for those
+        String allowedOrigin = SecurityUtil.checkCorsOrigin(origin);
+        if (allowedOrigin != null) {
+            response.setHeader("Access-Control-Allow-Origin", allowedOrigin);
+            response.setHeader("Access-Control-Allow-Credentials", "true");  // allow cookie
+            response.addHeader("Vary", "Origin");
+        }
         return info;
     }
 
     @GetMapping("/vuln/setHeader")
-    public String vuls2(HttpServletResponse response) {
-        // 后端设置Access-Control-Allow-Origin为*的情况下，跨域的时候前端如果设置withCredentials为true会异常
-        response.setHeader("Access-Control-Allow-Origin", "*");
+    public String vuls2(HttpServletRequest request, HttpServletResponse response) {
+        // no wildcard: restrict Access-Control-Allow-Origin to allowlisted origins (no credentials)
+        String allowedOrigin = SecurityUtil.checkCorsOrigin(request.getHeader("Origin"));
+        if (allowedOrigin != null) {
+            response.setHeader("Access-Control-Allow-Origin", allowedOrigin);
+            response.addHeader("Vary", "Origin");
+        }
         return info;
     }
 
@@ -119,8 +128,12 @@ public class Cors {
             response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
             return "Invalid origin.";
         }
-        response.setHeader("Access-Control-Allow-Origin", origin);
-        response.setHeader("Access-Control-Allow-Credentials", "true");
+        String allowedOrigin = SecurityUtil.checkCorsOrigin(origin);
+        if (allowedOrigin != null) {
+            response.setHeader("Access-Control-Allow-Origin", allowedOrigin);
+            response.setHeader("Access-Control-Allow-Credentials", "true");
+            response.addHeader("Vary", "Origin");
+        }
         return LoginUtils.getUserInfo2JsonStr(request);
     }
 

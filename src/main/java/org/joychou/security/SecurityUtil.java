@@ -107,6 +107,22 @@ public class SecurityUtil {
 
 
     /**
+     * Validate a CORS request Origin against the safe-domain allowlist ({@link #checkURL(String)}).
+     * Null, header-injection characters (CR/LF/control), non-http(s) origins (including the literal
+     * "null" origin) and non-allowlisted hosts are rejected.
+     *
+     * @param origin the value of the Origin request header
+     * @return the origin when it may be echoed in Access-Control-Allow-Origin; otherwise null
+     */
+    public static String checkCorsOrigin(String origin) {
+        if (origin == null || WebUtils.hasHeaderInjectionChars(origin)) {
+            return null;
+        }
+        return checkURL(origin);
+    }
+
+
+    /**
      * Validate a redirect target. Allowed: a same-site absolute path (single leading slash) or an
      * http/https url accepted by {@link #checkURL(String)} (safe-domain allowlist). Protocol-relative
      * urls (//host), backslashes, control characters (CR/LF) and non-http(s) schemes are rejected.
