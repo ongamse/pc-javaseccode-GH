@@ -14,6 +14,7 @@ import org.apache.http.impl.nio.client.HttpAsyncClients;
 import org.apache.http.util.EntityUtils;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
+import org.joychou.security.ssrf.SSRFChecker;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -23,7 +24,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
-import java.net.URI;
+import java.net.MalformedURLException;
+import java.net.URISyntaxException;
 import java.net.URL;
 import java.net.URLConnection;
 import java.util.concurrent.*;
@@ -34,6 +36,29 @@ import java.util.concurrent.*;
 public class HttpUtils {
 
     private final static Logger logger = LoggerFactory.getLogger(HttpUtils.class);
+
+    /**
+     * Validate an untrusted url before requesting it: only http/https and the
+     * host must not resolve to an internal / blocked address.
+     *
+     * @param url untrusted url
+     * @return the parsed url
+     * @throws IOException if the url is malformed, not http(s) or points to an internal address
+     */
+    private static URL checkedUrl(String url) throws IOException {
+        if (url == null) {
+            throw new MalformedURLException("Illegal url");
+        }
+        URL u = new URL(url);
+        String protocol = u.getProtocol();
+        if (!"http".equalsIgnoreCase(protocol) && !"https".equalsIgnoreCase(protocol)) {
+            throw new MalformedURLException("Illegal url protocol: " + protocol);
+        }
+        if (SSRFChecker.isInternalIpByUrl(url)) {
+            throw new IOException("Illegal url: internal or invalid address");
+        }
+        return u;
+    }
 
     public static String commonHttpClient(String url) {
 
@@ -91,8 +116,12 @@ public class HttpUtils {
 
     public static String URLConnection(String url) {
         try {
-            URL u = new URL(url);
+            URL u = checkedUrl(url);
             URLConnection urlConnection = u.openConnection();
+            if (urlConnection instanceof HttpURLConnection) {
+                // do not follow redirects to unchecked destinations
+                ((HttpURLConnection) urlConnection).setInstanceFollowRedirects(false);
+            }
             BufferedReader in = new BufferedReader(new InputStreamReader(urlConnection.getInputStream())); //send request
             String inputLine;
             StringBuilder html = new StringBuilder();
@@ -115,10 +144,11 @@ public class HttpUtils {
      */
     public static String HttpURLConnection(String url) {
         try {
-            URL u = new URL(url);
+            URL u = checkedUrl(url);
             URLConnection urlConnection = u.openConnection();
             HttpURLConnection conn = (HttpURLConnection) urlConnection;
-//             conn.setInstanceFollowRedirects(false);
+            // do not follow redirects to unchecked destinations
+            conn.setInstanceFollowRedirects(false);
 //             Many HttpURLConnection methods can send http request, such as getResponseCode, getHeaderField
             InputStream is = conn.getInputStream();  // send request
             BufferedReader in = new BufferedReader(new InputStreamReader(is));
@@ -201,8 +231,8 @@ public class HttpUtils {
      */
     public static void IOUtils(String url) {
         try {
-            IOUtils.toByteArray(URI.create(url));
-        } catch (IOException e) {
+            IOUtils.toByteArray(checkedUrl(url).toURI());
+        } catch (IOException | URISyntaxException e) {
             logger.error(e.getMessage());
         }
     }
