@@ -12,12 +12,22 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URLDecoder;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 
 public class SecurityUtil {
 
     private static final Pattern FILTER_PATTERN = Pattern.compile("^[a-zA-Z0-9_/\\.-]+$");
+    private static final Set<String> COMMAND_ALLOWLIST = new HashSet<String>(
+            Arrays.asList("whoami", "id", "date", "uname", "hostname", "pwd", "ls", "echo"));
+    private static final Pattern HOST_PATTERN = Pattern.compile("^[a-zA-Z0-9][a-zA-Z0-9.-]*$");
+    private static final Pattern JDBC_DB_PATTERN = Pattern.compile("^/?[a-zA-Z0-9_.-]*$");
+    private static final Set<String> JDBC_SAFE_PROPERTIES = new HashSet<String>(
+            Arrays.asList("user", "password", "ssl", "sslmode", "sslconnection", "connecttimeout",
+                    "logintimeout", "sockettimeout", "applicationname", "currentschema"));
     private static Logger logger = LoggerFactory.getLogger(SecurityUtil.class);
 
 
@@ -49,6 +59,71 @@ public class SecurityUtil {
 
 
     /**
+     * Strictly parse an absolute http/https url and return its lower case host. The url is rejected
+     * (null) when it contains backslashes, whitespace or control characters, is not parseable by
+     * {@link java.net.URI}, does not use the http/https scheme with an authority ("http://") or has no host.
+     * The host is the one {@link java.net.URI} sees, so userinfo / fragment / backslash tricks such as
+     * <code>http://evil.com\@good.com</code> cannot make the check and the browser disagree.
+     *
+     * @param url url
+     * @return lower case host, or null if the url is not a well formed http/https url
+     */
+    public static String parseHttpHost(String url) {
+        if (url == null || !isHttp(url)) {
+            return null;
+        }
+        for (int i = 0; i < url.length(); i++) {
+            char ch = url.charAt(i);
+            if (ch == '\\' || ch <= ' ' || ch == 0x7f) {
+                return null;
+            }
+        }
+        try {
+            URI uri = new URI(url);
+            String host = uri.getHost();
+            if (host == null || host.isEmpty()) {
+                return null;
+            }
+            return host.toLowerCase();
+        } catch (URISyntaxException e) {
+            return null;
+        }
+    }
+
+
+    /**
+     * Validate a redirect target. Accepts either an http/https url whose host passes {@link #checkURL(String)}
+     * or a same-origin absolute path (single leading "/", no "//", no backslash, no control characters).
+     *
+     * @param url untrusted redirect target
+     * @return the original url if it is a safe redirect target, otherwise null
+     */
+    public static String checkRedirectURL(String url) {
+        if (url == null || url.isEmpty()) {
+            return null;
+        }
+        if (url.charAt(0) == '/') {
+            if (url.startsWith("//")) {
+                return null;
+            }
+            for (int i = 0; i < url.length(); i++) {
+                char ch = url.charAt(i);
+                if (ch == '\\' || ch <= ' ' || ch == 0x7f) {
+                    return null;
+                }
+            }
+            try {
+                new URI(url);
+            } catch (URISyntaxException e) {
+                return null;
+            }
+            return url;
+        }
+        return checkURL(url);
+    }
+
+
+    /**
      * 同时支持一级域名和多级域名，相关配置在resources目录下url/url_safe_domain.xml文件。
      * 优先判断黑名单，如果满足黑名单return null。
      *
@@ -65,10 +140,9 @@ public class SecurityUtil {
         ArrayList<String> blockDomains = WebConfig.getBlockDomains();
 
         try {
-            String host = gethost(url);
-
-            // 必须http/https
-            if (!isHttp(url)) {
+            // 必须http/https，并且能被java.net.URI严格解析（拒绝反斜杠、空白和控制字符）
+            String host = parseHttpHost(url);
+            if (host == null) {
                 return null;
             }
 
@@ -150,6 +224,78 @@ public class SecurityUtil {
     }
 
     /**
+     * Check that a url may be requested on behalf of an untrusted caller. Only http/https is accepted and the
+     * host must resolve to a public address (loopback, link-local/metadata, private ranges are rejected).
+     * Callers must not follow redirects blindly.
+     *
+     * @param url The url that needs to check.
+     * @return Safe url returns true. Dangerous url returns false.
+     */
+    public static boolean checkSSRFPublicUrl(String url) {
+        return SSRFChecker.isSafeUrl(url);
+    }
+
+
+    /**
+     * Validate a user supplied JDBC url before it reaches {@link java.sql.DriverManager}. The url must be
+     * <code>jdbc:&lt;subProtocol&gt;://host[:port][/db][params]</code>, the host must be in the allowlist
+     * and only harmless connection properties are accepted (no socket factory / class loading / logger
+     * properties that can be abused for SSRF or RCE).
+     *
+     * @param jdbcUrl      the jdbc url
+     * @param subProtocol  expected sub protocol, e.g. postgresql, db2
+     * @param allowedHosts lower case host allowlist
+     * @return true if the url is allowed
+     */
+    public static boolean checkJdbcUrl(String jdbcUrl, String subProtocol, Set<String> allowedHosts) {
+        if (jdbcUrl == null || subProtocol == null || allowedHosts == null) {
+            return false;
+        }
+        String prefix = "jdbc:" + subProtocol + "://";
+        if (!jdbcUrl.toLowerCase().startsWith(prefix)) {
+            return false;
+        }
+        String rest = jdbcUrl.substring(prefix.length());
+        int end = 0;
+        while (end < rest.length() && "/?;:".indexOf(rest.charAt(end)) < 0) {
+            end++;
+        }
+        // authority is host[:port]; the port separator is handled below
+        int authEnd = end;
+        String host = rest.substring(0, authEnd);
+        String remainder = rest.substring(authEnd);
+        if (remainder.startsWith(":")) {
+            int portEnd = 1;
+            while (portEnd < remainder.length() && Character.isDigit(remainder.charAt(portEnd))) {
+                portEnd++;
+            }
+            if (portEnd == 1) {
+                return false;
+            }
+            remainder = remainder.substring(portEnd);
+        }
+        if (!HOST_PATTERN.matcher(host).matches() || !allowedHosts.contains(host.toLowerCase())) {
+            return false;
+        }
+        String[] tokens = remainder.split("[?&;:]");
+        if (!tokens[0].isEmpty() && !JDBC_DB_PATTERN.matcher(tokens[0]).matches()) {
+            return false;
+        }
+        for (int i = 1; i < tokens.length; i++) {
+            if (tokens[i].isEmpty()) {
+                continue;
+            }
+            int eq = tokens[i].indexOf('=');
+            String name = eq < 0 ? tokens[i] : tokens[i].substring(0, eq);
+            if (!JDBC_SAFE_PROPERTIES.contains(name.toLowerCase())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+
+    /**
      * Check ssrf by hook socket. Start socket hook.
      *
      * @author liergou @ 2020-04-04 02:15
@@ -209,6 +355,35 @@ public class SecurityUtil {
 
 
     /**
+     * Split a user supplied command line into an argv array without involving a shell.
+     * The executable must be in COMMAND_ALLOWLIST and every argument must match FILTER_PATTERN,
+     * so no shell metacharacters or arbitrary binaries can reach the process API.
+     *
+     * @param cmd command line, e.g. "ls -la /tmp"
+     * @return argv array, or null if the command is not allowed
+     */
+    public static String[] safeCommand(String cmd) {
+        if (cmd == null) {
+            return null;
+        }
+        String trimmed = cmd.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        String[] argv = trimmed.split("[ \\t]+");
+        if (!COMMAND_ALLOWLIST.contains(argv[0])) {
+            return null;
+        }
+        for (int i = 1; i < argv.length; i++) {
+            if (!FILTER_PATTERN.matcher(argv[i]).matches()) {
+                return null;
+            }
+        }
+        return argv;
+    }
+
+
+    /**
      * 过滤mybatis中order by不能用#的情况。
      * 严格限制用户输入只能包含<code>a-zA-Z0-9_-.</code>字符。
      *
@@ -246,6 +421,27 @@ public class SecurityUtil {
             }
         }
 
+        return sb.toString();
+    }
+
+    /**
+     * Remove CR, LF (and other ISO control characters) from a value that will be placed into an
+     * HTTP response header, to prevent HTTP header injection / response splitting.
+     *
+     * @param value untrusted header value
+     * @return value without control characters, or null if value is null
+     */
+    public static String stripCRLF(String value) {
+        if (value == null) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            if (ch == '\t' || !Character.isISOControl(ch)) {
+                sb.append(ch);
+            }
+        }
         return sb.toString();
     }
 
