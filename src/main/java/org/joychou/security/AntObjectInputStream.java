@@ -46,7 +46,37 @@ public class AntObjectInputStream extends ObjectInputStream {
             }
         }
 
+        // Allowlist: only explicitly permitted classes may be deserialized.
+        if (!isAllowed(className)) {
+            throw new InvalidClassException("Unauthorized deserialization attempt", className);
+        }
+
         return super.resolveClass(desc);
+    }
+
+    private static final java.util.Set<String> ALLOWED_CLASSES = new java.util.HashSet<String>(
+            java.util.Arrays.asList(
+                    "java.lang.String",
+                    "java.lang.Number",
+                    "java.lang.Integer",
+                    "java.lang.Long",
+                    "java.lang.Boolean",
+                    "org.joychou.dao.User",
+                    "org.joychou.security.AntObjectInputStream$MyObject"));
+
+    private static boolean isAllowed(String className) {
+        String name = className;
+        // Array descriptors: "[I", "[Ljava.lang.String;" -> check the element type.
+        while (name.startsWith("[")) {
+            name = name.substring(1);
+        }
+        if (name.length() == 1 && "BCDFIJSZ".indexOf(name.charAt(0)) >= 0) {
+            return true; // primitive array element type
+        }
+        if (name.startsWith("L") && name.endsWith(";")) {
+            name = name.substring(1, name.length() - 1);
+        }
+        return ALLOWED_CLASSES.contains(name);
     }
 
     public static void main(String args[]) throws Exception{
