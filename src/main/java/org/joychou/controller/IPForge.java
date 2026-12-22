@@ -32,14 +32,11 @@ public class IPForge {
     @RequestMapping("/proxy")
     @ResponseBody
     public static String proxy(HttpServletRequest request) {
-        String ip = request.getHeader("X-Real-IP");
-        if (StringUtils.isNotBlank(ip)) {
-            return WebUtils.htmlEscape(ip);
-        } else {
-            String remoteAddr = request.getRemoteAddr();
-            if (StringUtils.isNotBlank(remoteAddr)) {
-                return WebUtils.htmlEscape(remoteAddr);
-            }
+        // Client-supplied forwarded headers (X-Real-IP / X-Forwarded-For) are spoofable,
+        // so only the direct peer address is trusted.
+        String remoteAddr = request.getRemoteAddr();
+        if (StringUtils.isNotBlank(remoteAddr)) {
+            return WebUtils.htmlEscape(remoteAddr);
         }
         return "";
     }
