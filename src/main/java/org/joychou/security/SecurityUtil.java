@@ -300,6 +300,65 @@ public class SecurityUtil {
         return sb.toString();
     }
 
+    /**
+     * Strict syntax check for a redirect target. Accepts only a same-origin absolute
+     * path ("/a/b") or an absolute http(s) URL with a host and no user-info. Rejects
+     * null/empty, whitespace, control characters, backslashes and scheme-relative
+     * ("//host", "/\host") forms that browsers treat as another origin.
+     *
+     * @param url untrusted redirect target
+     * @return the url when syntactically safe; otherwise null
+     */
+    public static String strictRedirectUrl(String url) {
+        if (url == null || url.isEmpty()) {
+            return null;
+        }
+        for (int i = 0; i < url.length(); i++) {
+            char ch = url.charAt(i);
+            if (ch <= 0x20 || ch == 0x7f || ch == '\\') {
+                return null;
+            }
+        }
+        if (url.charAt(0) == '/') {
+            // Same-origin path only; "//host" is scheme-relative.
+            if (url.length() > 1 && url.charAt(1) == '/') {
+                return null;
+            }
+            return url;
+        }
+        if (!isHttp(url)) {
+            return null;
+        }
+        try {
+            URI uri = new URI(url);
+            if (uri.getHost() == null || uri.getRawUserInfo() != null) {
+                return null;
+            }
+        } catch (URISyntaxException e) {
+            return null;
+        }
+        return url;
+    }
+
+
+    /**
+     * Allowlisted redirect target: a same-origin path, or an http(s) URL whose host
+     * passes {@link #checkURL(String)}. Fails closed.
+     *
+     * @param url untrusted redirect target
+     * @return the url when safe to redirect to; otherwise null
+     */
+    public static String safeRedirectUrl(String url) {
+        String strict = strictRedirectUrl(url);
+        if (strict == null) {
+            return null;
+        }
+        if (strict.charAt(0) == '/') {
+            return strict;
+        }
+        return checkURL(strict);
+    }
+
     public static void main(String[] args) {
     }
 

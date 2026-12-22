@@ -119,10 +119,17 @@ public class URLWhiteList {
         host = host.toLowerCase();
         logger.info("host:  " + host);
 
+        // Reject backslash / userinfo / control-character tricks before redirecting.
+        String safeUrl = SecurityUtil.strictRedirectUrl(url);
+        if (safeUrl == null) {
+            return;
+        }
+
         // endsWith .
         for (String domain : domainwhitelist) {
             if (host.endsWith("." + domain)) {
-                res.sendRedirect(url);
+                res.sendRedirect(safeUrl);
+                return;
             }
         }
 
