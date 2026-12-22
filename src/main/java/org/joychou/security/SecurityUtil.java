@@ -12,12 +12,18 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URLDecoder;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 
 public class SecurityUtil {
 
     private static final Pattern FILTER_PATTERN = Pattern.compile("^[a-zA-Z0-9_/\\.-]+$");
+    private static final Set<String> ALLOWED_COMMANDS = Collections.unmodifiableSet(
+            new HashSet<String>(Arrays.asList("whoami", "id", "pwd", "date", "uname", "hostname", "uptime", "ls")));
     private static Logger logger = LoggerFactory.getLogger(SecurityUtil.class);
 
 
@@ -209,6 +215,30 @@ public class SecurityUtil {
 
 
     /**
+     * Parse a user supplied command line into an argv array without involving a shell.
+     * The executable must be in the allowlist and every argument must pass {@link #cmdFilter(String)}.
+     *
+     * @param cmd command line, e.g. "ls -la /tmp"
+     * @return argv array, or null if the command is empty, not allowlisted or has illegal arguments
+     */
+    public static String[] parseAllowedCommand(String cmd) {
+        if (cmd == null || cmd.trim().isEmpty()) {
+            return null;
+        }
+        String[] argv = cmd.trim().split("\\s+");
+        if (!ALLOWED_COMMANDS.contains(argv[0])) {
+            return null;
+        }
+        for (int i = 1; i < argv.length; i++) {
+            if (cmdFilter(argv[i]) == null) {
+                return null;
+            }
+        }
+        return argv;
+    }
+
+
+    /**
      * 过滤mybatis中order by不能用#的情况。
      * 严格限制用户输入只能包含<code>a-zA-Z0-9_-.</code>字符。
      *
@@ -247,6 +277,117 @@ public class SecurityUtil {
         }
 
         return sb.toString();
+    }
+
+    /**
+     * Remove CR, LF and other ASCII control characters so the value is safe to
+     * place in an HTTP response header (prevents CRLF / header injection).
+     *
+     * @param value untrusted header value (may be null)
+     * @return the value without control characters, or null if value is null
+     */
+    public static String sanitizeHeaderValue(String value) {
+        if (value == null) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            if (ch >= 0x20 && ch != 0x7f) {
+                sb.append(ch);
+            }
+        }
+        return sb.toString();
+    }
+
+    /**
+     * Validate a request Origin header against the safe-domain allowlist
+     * (see {@link #checkURL(String)}) before it is echoed in
+     * Access-Control-Allow-Origin. Accepts only a bare http(s) origin
+     * (scheme://host[:port]); rejects "null", wildcards, user-info, paths and
+     * control characters. Fails closed.
+     *
+     * @param origin untrusted Origin request header (may be null)
+     * @return the origin if allowlisted, otherwise null (caller must omit the CORS headers)
+     */
+    public static String safeCorsOrigin(String origin) {
+        if (origin == null || origin.isEmpty()) {
+            return null;
+        }
+        String clean = sanitizeHeaderValue(origin);
+        if (!origin.equals(clean) || "null".equals(clean)) {
+            return null;
+        }
+        try {
+            URI uri = new URI(clean);
+            if (uri.getRawUserInfo() != null || uri.getHost() == null
+                    || (uri.getRawPath() != null && !uri.getRawPath().isEmpty())
+                    || uri.getRawQuery() != null || uri.getRawFragment() != null) {
+                return null;
+            }
+        } catch (URISyntaxException e) {
+            return null;
+        }
+        return checkURL(clean);
+    }
+
+    /**
+     * Strict syntax check for a redirect target. Accepts only a same-origin absolute
+     * path ("/a/b") or an absolute http(s) URL with a host and no user-info. Rejects
+     * null/empty, whitespace, control characters, backslashes and scheme-relative
+     * ("//host", "/\host") forms that browsers treat as another origin.
+     *
+     * @param url untrusted redirect target
+     * @return the url when syntactically safe; otherwise null
+     */
+    public static String strictRedirectUrl(String url) {
+        if (url == null || url.isEmpty()) {
+            return null;
+        }
+        for (int i = 0; i < url.length(); i++) {
+            char ch = url.charAt(i);
+            if (ch <= 0x20 || ch == 0x7f || ch == '\\') {
+                return null;
+            }
+        }
+        if (url.charAt(0) == '/') {
+            // Same-origin path only; "//host" is scheme-relative.
+            if (url.length() > 1 && url.charAt(1) == '/') {
+                return null;
+            }
+            return url;
+        }
+        if (!isHttp(url)) {
+            return null;
+        }
+        try {
+            URI uri = new URI(url);
+            if (uri.getHost() == null || uri.getRawUserInfo() != null) {
+                return null;
+            }
+        } catch (URISyntaxException e) {
+            return null;
+        }
+        return url;
+    }
+
+
+    /**
+     * Allowlisted redirect target: a same-origin path, or an http(s) URL whose host
+     * passes {@link #checkURL(String)}. Fails closed.
+     *
+     * @param url untrusted redirect target
+     * @return the url when safe to redirect to; otherwise null
+     */
+    public static String safeRedirectUrl(String url) {
+        String strict = strictRedirectUrl(url);
+        if (strict == null) {
+            return null;
+        }
+        if (strict.charAt(0) == '/') {
+            return strict;
+        }
+        return checkURL(strict);
     }
 
     public static void main(String[] args) {

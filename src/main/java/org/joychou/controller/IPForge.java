@@ -4,6 +4,7 @@ import org.apache.commons.lang.StringUtils;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.util.HtmlUtils;
 
 import javax.servlet.http.HttpServletRequest;
 
@@ -31,16 +32,43 @@ public class IPForge {
     @RequestMapping("/proxy")
     @ResponseBody
     public static String proxy(HttpServletRequest request) {
-        String ip = request.getHeader("X-Real-IP");
-        if (StringUtils.isNotBlank(ip)) {
-            return ip;
-        } else {
-            String remoteAddr = request.getRemoteAddr();
-            if (StringUtils.isNotBlank(remoteAddr)) {
-                return remoteAddr;
+        String remoteAddr = request.getRemoteAddr();
+        // Only honor X-Real-IP when the direct peer is a configured trusted proxy;
+        // otherwise the header is client-controlled and can be spoofed.
+        if (isTrustedProxy(remoteAddr)) {
+            String ip = request.getHeader("X-Real-IP");
+            if (StringUtils.isNotBlank(ip)) {
+                return HtmlUtils.htmlEscape(ip.trim());
             }
         }
+        if (StringUtils.isNotBlank(remoteAddr)) {
+            return HtmlUtils.htmlEscape(remoteAddr);
+        }
         return "";
+    }
+
+    /**
+     * Trusted proxy IPs (comma separated, exact match) come from the
+     * TRUSTED_PROXIES environment variable or the trusted.proxies system
+     * property. Empty by default, i.e. no forwarded header is trusted.
+     */
+    private static boolean isTrustedProxy(String remoteAddr) {
+        if (StringUtils.isBlank(remoteAddr)) {
+            return false;
+        }
+        String configured = System.getProperty("trusted.proxies");
+        if (StringUtils.isBlank(configured)) {
+            configured = System.getenv("TRUSTED_PROXIES");
+        }
+        if (StringUtils.isBlank(configured)) {
+            return false;
+        }
+        for (String proxyIp : configured.split(",")) {
+            if (remoteAddr.equals(proxyIp.trim())) {
+                return true;
+            }
+        }
+        return false;
     }
 
 
