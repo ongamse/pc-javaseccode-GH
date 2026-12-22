@@ -23,6 +23,11 @@ public class SecurityUtil {
     private static final Pattern FILTER_PATTERN = Pattern.compile("^[a-zA-Z0-9_/\\.-]+$");
     private static final Set<String> COMMAND_ALLOWLIST = new HashSet<String>(
             Arrays.asList("whoami", "id", "date", "uname", "hostname", "pwd", "ls", "echo"));
+    private static final Pattern HOST_PATTERN = Pattern.compile("^[a-zA-Z0-9][a-zA-Z0-9.-]*$");
+    private static final Pattern JDBC_DB_PATTERN = Pattern.compile("^/?[a-zA-Z0-9_.-]*$");
+    private static final Set<String> JDBC_SAFE_PROPERTIES = new HashSet<String>(
+            Arrays.asList("user", "password", "ssl", "sslmode", "sslconnection", "connecttimeout",
+                    "logintimeout", "sockettimeout", "applicationname", "currentschema"));
     private static Logger logger = LoggerFactory.getLogger(SecurityUtil.class);
 
 
@@ -153,6 +158,78 @@ public class SecurityUtil {
         }
         return !SSRFChecker.isInternalIpByUrl(url);
     }
+
+    /**
+     * Check that a url may be requested on behalf of an untrusted caller. Only http/https is accepted and the
+     * host must resolve to a public address (loopback, link-local/metadata, private ranges are rejected).
+     * Callers must not follow redirects blindly.
+     *
+     * @param url The url that needs to check.
+     * @return Safe url returns true. Dangerous url returns false.
+     */
+    public static boolean checkSSRFPublicUrl(String url) {
+        return SSRFChecker.isSafeUrl(url);
+    }
+
+
+    /**
+     * Validate a user supplied JDBC url before it reaches {@link java.sql.DriverManager}. The url must be
+     * <code>jdbc:&lt;subProtocol&gt;://host[:port][/db][params]</code>, the host must be in the allowlist
+     * and only harmless connection properties are accepted (no socket factory / class loading / logger
+     * properties that can be abused for SSRF or RCE).
+     *
+     * @param jdbcUrl      the jdbc url
+     * @param subProtocol  expected sub protocol, e.g. postgresql, db2
+     * @param allowedHosts lower case host allowlist
+     * @return true if the url is allowed
+     */
+    public static boolean checkJdbcUrl(String jdbcUrl, String subProtocol, Set<String> allowedHosts) {
+        if (jdbcUrl == null || subProtocol == null || allowedHosts == null) {
+            return false;
+        }
+        String prefix = "jdbc:" + subProtocol + "://";
+        if (!jdbcUrl.toLowerCase().startsWith(prefix)) {
+            return false;
+        }
+        String rest = jdbcUrl.substring(prefix.length());
+        int end = 0;
+        while (end < rest.length() && "/?;:".indexOf(rest.charAt(end)) < 0) {
+            end++;
+        }
+        // authority is host[:port]; the port separator is handled below
+        int authEnd = end;
+        String host = rest.substring(0, authEnd);
+        String remainder = rest.substring(authEnd);
+        if (remainder.startsWith(":")) {
+            int portEnd = 1;
+            while (portEnd < remainder.length() && Character.isDigit(remainder.charAt(portEnd))) {
+                portEnd++;
+            }
+            if (portEnd == 1) {
+                return false;
+            }
+            remainder = remainder.substring(portEnd);
+        }
+        if (!HOST_PATTERN.matcher(host).matches() || !allowedHosts.contains(host.toLowerCase())) {
+            return false;
+        }
+        String[] tokens = remainder.split("[?&;:]");
+        if (!tokens[0].isEmpty() && !JDBC_DB_PATTERN.matcher(tokens[0]).matches()) {
+            return false;
+        }
+        for (int i = 1; i < tokens.length; i++) {
+            if (tokens[i].isEmpty()) {
+                continue;
+            }
+            int eq = tokens[i].indexOf('=');
+            String name = eq < 0 ? tokens[i] : tokens[i].substring(0, eq);
+            if (!JDBC_SAFE_PROPERTIES.contains(name.toLowerCase())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
 
     /**
      * Check ssrf by hook socket. Start socket hook.

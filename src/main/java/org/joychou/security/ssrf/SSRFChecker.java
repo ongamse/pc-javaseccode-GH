@@ -100,6 +100,51 @@ public class SSRFChecker {
 
 
     /**
+     * Check that a URL may be requested on behalf of an untrusted caller: the scheme must be http/https and
+     * the host must resolve to a public address. Loopback, link-local (cloud metadata), site-local,
+     * unique-local, carrier-grade NAT, multicast, wildcard and the configured block subnets are rejected.
+     * Callers must disable (or re-validate every hop of) redirects.
+     *
+     * @param url the url to check
+     * @return true if the url is safe to request, otherwise false (fail closed)
+     */
+    public static boolean isSafeUrl(String url) {
+        if (null == url) {
+            return false;
+        }
+        String host = url2host(url);
+        if (null == host || host.isEmpty()) {
+            return false;
+        }
+        String ip = host2ip(host);
+        if (ip.isEmpty()) {
+            return false;
+        }
+        try {
+            InetAddress addr = InetAddress.getByName(ip);
+            if (addr.isAnyLocalAddress() || addr.isLoopbackAddress() || addr.isLinkLocalAddress()
+                    || addr.isSiteLocalAddress() || addr.isMulticastAddress()) {
+                return false;
+            }
+            byte[] raw = addr.getAddress();
+            if (raw.length == 16 && (raw[0] & 0xfe) == 0xfc) {
+                return false; // IPv6 unique local fc00::/7
+            }
+            if (raw.length == 4) {
+                if ((raw[0] & 0xff) == 100 && (raw[1] & 0xc0) == 64) {
+                    return false; // carrier-grade NAT 100.64.0.0/10
+                }
+                return !isInternalIp(ip);
+            }
+            return true;
+        } catch (Exception e) {
+            logger.error("isSafeUrl exception: " + e.getMessage());
+            return false;
+        }
+    }
+
+
+    /**
      * 判断一个URL的IP是否是内网IP
      *
      * @return 如果是内网IP，返回true；非内网IP，返回false。
