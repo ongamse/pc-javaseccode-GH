@@ -301,6 +301,37 @@ public class SecurityUtil {
     }
 
     /**
+     * Validate a request Origin header against the safe-domain allowlist
+     * (see {@link #checkURL(String)}) before it is echoed in
+     * Access-Control-Allow-Origin. Accepts only a bare http(s) origin
+     * (scheme://host[:port]); rejects "null", wildcards, user-info, paths and
+     * control characters. Fails closed.
+     *
+     * @param origin untrusted Origin request header (may be null)
+     * @return the origin if allowlisted, otherwise null (caller must omit the CORS headers)
+     */
+    public static String safeCorsOrigin(String origin) {
+        if (origin == null || origin.isEmpty()) {
+            return null;
+        }
+        String clean = sanitizeHeaderValue(origin);
+        if (!origin.equals(clean) || "null".equals(clean)) {
+            return null;
+        }
+        try {
+            URI uri = new URI(clean);
+            if (uri.getRawUserInfo() != null || uri.getHost() == null
+                    || (uri.getRawPath() != null && !uri.getRawPath().isEmpty())
+                    || uri.getRawQuery() != null || uri.getRawFragment() != null) {
+                return null;
+            }
+        } catch (URISyntaxException e) {
+            return null;
+        }
+        return checkURL(clean);
+    }
+
+    /**
      * Strict syntax check for a redirect target. Accepts only a same-origin absolute
      * path ("/a/b") or an absolute http(s) URL with a host and no user-info. Rejects
      * null/empty, whitespace, control characters, backslashes and scheme-relative
