@@ -23,7 +23,10 @@ public class CustomCorsConfig extends WebMvcRegistrationsAdapter {
                 // 为了支持一级域名，重写了checkOrigin
                 //String[] allowOrigins = {"joychou.org", "http://test.joychou.me"};
                 registry.addMapping("/cors/sec/webMvcConfigurer") // /**表示所有路由path
-                        //.allowedOrigins(allowOrigins)
+                        // CorsRegistration defaults to allowedOrigins("*"), which combined with allowCredentials
+                        // would reflect any Origin. Clear it so only CustomCorsProcessor (SecurityUtil.checkURL
+                        // allowlist) can approve an origin.
+                        .allowedOrigins(new String[0])
                         .allowedMethods("GET", "POST")
                         .allowCredentials(true);
             }
