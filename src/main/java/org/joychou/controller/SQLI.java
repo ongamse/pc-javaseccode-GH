@@ -7,10 +7,15 @@ import org.joychou.security.SecurityUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
 import java.sql.*;
+import java.util.ArrayList;
 import java.util.List;
 
 
@@ -41,6 +46,47 @@ public class SQLI {
 
     @Resource
     private UserMapper userMapper;
+
+    /**
+     * Whether the authenticated caller may access the record of the given username:
+     * the owner of the record or an administrator. Fails closed when unauthenticated.
+     */
+    private static boolean isAuthorizedFor(String targetUsername) {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated() || auth.getName() == null) {
+            return false;
+        }
+        for (GrantedAuthority authority : auth.getAuthorities()) {
+            if ("ROLE_ADMIN".equals(authority.getAuthority())) {
+                return true;
+            }
+        }
+        return targetUsername != null && auth.getName().equals(targetUsername);
+    }
+
+    /**
+     * Reject the request when the caller is not allowed to access the record of the given username.
+     */
+    private static void requireAuthorizedFor(String targetUsername) {
+        if (!isAuthorizedFor(targetUsername)) {
+            throw new AccessDeniedException("Access denied");
+        }
+    }
+
+    /**
+     * Keep only the records the caller is allowed to access.
+     */
+    private static List<User> filterAuthorized(List<User> users) {
+        List<User> allowed = new ArrayList<>();
+        if (users != null) {
+            for (User u : users) {
+                if (u != null && isAuthorizedFor(u.getUsername())) {
+                    allowed.add(u);
+                }
+            }
+        }
+        return allowed;
+    }
 
 
     /**
@@ -94,6 +140,9 @@ public class SQLI {
      */
     @RequestMapping("/jdbc/sec")
     public String jdbc_sqli_sec(@RequestParam("username") String username) {
+
+        // only the record owner or an admin may look up this username
+        requireAuthorizedFor(username);
 
         StringBuilder result = new StringBuilder();
         try {
@@ -182,6 +231,7 @@ public class SQLI {
      */
     @GetMapping("/mybatis/vuln01")
     public List<User> mybatisVuln01(@RequestParam("username") String username) {
+        requireAuthorizedFor(username);
         return userMapper.findByUserNameVuln01(username);
     }
 
@@ -192,7 +242,8 @@ public class SQLI {
      */
     @GetMapping("/mybatis/vuln02")
     public List<User> mybatisVuln02(@RequestParam("username") String username) {
-        return userMapper.findByUserNameVuln02(username);
+        // fuzzy (like) search: only return records the caller is allowed to see
+        return filterAuthorized(userMapper.findByUserNameVuln02(username));
     }
 
     /**
@@ -212,6 +263,7 @@ public class SQLI {
      */
     @GetMapping("/mybatis/sec01")
     public User mybatisSec01(@RequestParam("username") String username) {
+        requireAuthorizedFor(username);
         return userMapper.findByUserName(username);
     }
 
@@ -221,7 +273,12 @@ public class SQLI {
      */
     @GetMapping("/mybatis/sec02")
     public User mybatisSec02(@RequestParam("id") Integer id) {
-        return userMapper.findById(id);
+        User found = userMapper.findById(id);
+        // object-level authorization: hide records the caller does not own (same as not found)
+        if (found == null || !isAuthorizedFor(found.getUsername())) {
+            return null;
+        }
+        return found;
     }
 
 
