@@ -59,6 +59,71 @@ public class SecurityUtil {
 
 
     /**
+     * Strictly parse an absolute http/https url and return its lower case host. The url is rejected
+     * (null) when it contains backslashes, whitespace or control characters, is not parseable by
+     * {@link java.net.URI}, does not use the http/https scheme with an authority ("http://") or has no host.
+     * The host is the one {@link java.net.URI} sees, so userinfo / fragment / backslash tricks such as
+     * <code>http://evil.com\@good.com</code> cannot make the check and the browser disagree.
+     *
+     * @param url url
+     * @return lower case host, or null if the url is not a well formed http/https url
+     */
+    public static String parseHttpHost(String url) {
+        if (url == null || !isHttp(url)) {
+            return null;
+        }
+        for (int i = 0; i < url.length(); i++) {
+            char ch = url.charAt(i);
+            if (ch == '\\' || ch <= ' ' || ch == 0x7f) {
+                return null;
+            }
+        }
+        try {
+            URI uri = new URI(url);
+            String host = uri.getHost();
+            if (host == null || host.isEmpty()) {
+                return null;
+            }
+            return host.toLowerCase();
+        } catch (URISyntaxException e) {
+            return null;
+        }
+    }
+
+
+    /**
+     * Validate a redirect target. Accepts either an http/https url whose host passes {@link #checkURL(String)}
+     * or a same-origin absolute path (single leading "/", no "//", no backslash, no control characters).
+     *
+     * @param url untrusted redirect target
+     * @return the original url if it is a safe redirect target, otherwise null
+     */
+    public static String checkRedirectURL(String url) {
+        if (url == null || url.isEmpty()) {
+            return null;
+        }
+        if (url.charAt(0) == '/') {
+            if (url.startsWith("//")) {
+                return null;
+            }
+            for (int i = 0; i < url.length(); i++) {
+                char ch = url.charAt(i);
+                if (ch == '\\' || ch <= ' ' || ch == 0x7f) {
+                    return null;
+                }
+            }
+            try {
+                new URI(url);
+            } catch (URISyntaxException e) {
+                return null;
+            }
+            return url;
+        }
+        return checkURL(url);
+    }
+
+
+    /**
      * 同时支持一级域名和多级域名，相关配置在resources目录下url/url_safe_domain.xml文件。
      * 优先判断黑名单，如果满足黑名单return null。
      *
@@ -75,10 +140,9 @@ public class SecurityUtil {
         ArrayList<String> blockDomains = WebConfig.getBlockDomains();
 
         try {
-            String host = gethost(url);
-
-            // 必须http/https
-            if (!isHttp(url)) {
+            // 必须http/https，并且能被java.net.URI严格解析（拒绝反斜杠、空白和控制字符）
+            String host = parseHttpHost(url);
+            if (host == null) {
                 return null;
             }
 
