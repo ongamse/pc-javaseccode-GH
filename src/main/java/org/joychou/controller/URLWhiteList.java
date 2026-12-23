@@ -109,10 +109,17 @@ public class URLWhiteList {
         String host = u.getHost();
         logger.info("host:  " + host);
 
+        // The url must also pass the strict redirect check (RFC-compliant parsing, safe/block domains).
+        String safeUrl = SecurityUtil.safeRedirectUrl(url);
+        if (safeUrl == null) {
+            return;
+        }
+
         // endsWith .
         for (String domain : domainwhitelist) {
             if (host.endsWith("." + domain)) {
-                res.sendRedirect(url);
+                res.sendRedirect(safeUrl);
+                return;
             }
         }
 
