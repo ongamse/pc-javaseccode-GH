@@ -9,6 +9,9 @@ import org.springframework.web.util.HtmlUtils;
 
 public class WebUtils {
 
+    private static final java.util.regex.Pattern JSONP_CALLBACK =
+            java.util.regex.Pattern.compile("^[A-Za-z_$][A-Za-z0-9_$.]{0,127}$");
+
     // Get request body.
     public static String getRequestBody(HttpServletRequest request) throws IOException {
         InputStream in = request.getInputStream();
@@ -28,6 +31,10 @@ public class WebUtils {
 
 
     public static String json2Jsonp(String callback, String jsonStr) {
+        // callback must be a plain JS identifier / property path; anything else is rejected (fail closed)
+        if (callback == null || !JSONP_CALLBACK.matcher(callback).matches()) {
+            return "error";
+        }
         return HtmlUtils.htmlEscape(callback) + "(" + jsonStr + ")";
     }
 
