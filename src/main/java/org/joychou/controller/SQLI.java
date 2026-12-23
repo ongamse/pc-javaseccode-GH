@@ -7,9 +7,15 @@ import org.joychou.security.SecurityUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.sql.*;
 import java.util.List;
 
@@ -42,6 +48,31 @@ public class SQLI {
     @Resource
     private UserMapper userMapper;
 
+    /**
+     * Authorization check for a user-supplied username reference (IDOR).
+     * Only the authenticated principal itself, or an ADMIN, may look up that username.
+     * Fails closed with {@link AccessDeniedException} (rendered as 403 by Spring Security).
+     */
+    private static void checkUserAccess(String username) {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated() || username == null) {
+            throw new AccessDeniedException("Access denied");
+        }
+        boolean isAdmin = false;
+        for (GrantedAuthority authority : auth.getAuthorities()) {
+            if ("ROLE_ADMIN".equals(authority.getAuthority())) {
+                isAdmin = true;
+                break;
+            }
+        }
+        boolean isSelf = MessageDigest.isEqual(
+                username.getBytes(StandardCharsets.UTF_8),
+                String.valueOf(auth.getName()).getBytes(StandardCharsets.UTF_8));
+        if (!isSelf && !isAdmin) {
+            throw new AccessDeniedException("Access denied");
+        }
+    }
+
 
     /**
      * <p>Sql injection jbdc vuln code.</p><br>
@@ -60,11 +91,12 @@ public class SQLI {
             if (!con.isClosed())
                 System.out.println("Connect to database successfully.");
 
-            // sqli vuln code
-            Statement statement = con.createStatement();
-            String sql = "select * from users where username = '" + username + "'";
-            logger.info(sql);
-            ResultSet rs = statement.executeQuery(sql);
+            // bound parameter instead of string concatenation
+            String sql = "select * from users where username = ?";
+            PreparedStatement statement = con.prepareStatement(sql);
+            statement.setString(1, username);
+            logger.info(statement.toString());
+            ResultSet rs = statement.executeQuery();
 
             while (rs.next()) {
                 String res_name = rs.getString("username");
@@ -93,6 +125,7 @@ public class SQLI {
      */
     @RequestMapping("/jdbc/sec")
     public String jdbc_sqli_sec(@RequestParam("username") String username) {
+        checkUserAccess(username);
 
         StringBuilder result = new StringBuilder();
         try {
@@ -146,8 +179,9 @@ public class SQLI {
             if (!con.isClosed())
                 System.out.println("Connecting to Database successfully.");
 
-            String sql = "select * from users where username = '" + username + "'";
+            String sql = "select * from users where username = ?";
             PreparedStatement st = con.prepareStatement(sql);
+            st.setString(1, username);
 
             logger.info(st.toString());
             ResultSet rs = st.executeQuery();
@@ -180,6 +214,7 @@ public class SQLI {
      */
     @GetMapping("/mybatis/vuln01")
     public List<User> mybatisVuln01(@RequestParam("username") String username) {
+        checkUserAccess(username);
         return userMapper.findByUserNameVuln01(username);
     }
 
@@ -190,6 +225,7 @@ public class SQLI {
      */
     @GetMapping("/mybatis/vuln02")
     public List<User> mybatisVuln02(@RequestParam("username") String username) {
+        checkUserAccess(username);
         return userMapper.findByUserNameVuln02(username);
     }
 
@@ -200,7 +236,19 @@ public class SQLI {
      */
     @GetMapping("/mybatis/orderby/vuln03")
     public List<User> mybatisVuln03(@RequestParam("sort") String sort) {
-        return userMapper.findByUserNameVuln03(sort);
+        return userMapper.findByUserNameVuln03(allowedOrderBy(sort));
+    }
+
+    /**
+     * Allowlist of sortable columns for ORDER BY (identifiers cannot be bound as parameters).
+     *
+     * @return the matching column name, or null (no ordering) when the input is not allowlisted
+     */
+    private static String allowedOrderBy(String sort) {
+        if ("id".equals(sort) || "username".equals(sort)) {
+            return sort;
+        }
+        return null;
     }
 
 
@@ -210,6 +258,7 @@ public class SQLI {
      */
     @GetMapping("/mybatis/sec01")
     public User mybatisSec01(@RequestParam("username") String username) {
+        checkUserAccess(username);
         return userMapper.findByUserName(username);
     }
 
@@ -239,7 +288,7 @@ public class SQLI {
      */
     @GetMapping("/mybatis/orderby/sec04")
     public List<User> mybatisOrderBySec04(@RequestParam("sort") String sort) {
-        return userMapper.findByUserNameVuln03(SecurityUtil.sqlFilter(sort));
+        return userMapper.findByUserNameVuln03(allowedOrderBy(SecurityUtil.sqlFilter(sort)));
     }
 
 }

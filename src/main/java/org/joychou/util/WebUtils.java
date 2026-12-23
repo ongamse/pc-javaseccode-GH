@@ -9,6 +9,9 @@ import org.springframework.web.util.HtmlUtils;
 
 public class WebUtils {
 
+    private static final java.util.regex.Pattern JSONP_CALLBACK =
+            java.util.regex.Pattern.compile("^[A-Za-z_$][A-Za-z0-9_$.]{0,127}$");
+
     // Get request body.
     public static String getRequestBody(HttpServletRequest request) throws IOException {
         InputStream in = request.getInputStream();
@@ -28,7 +31,34 @@ public class WebUtils {
 
 
     public static String json2Jsonp(String callback, String jsonStr) {
+        // callback must be a plain JS identifier / property path; anything else is rejected (fail closed)
+        if (callback == null || !JSONP_CALLBACK.matcher(callback).matches()) {
+            return "error";
+        }
         return HtmlUtils.htmlEscape(callback) + "(" + jsonStr + ")";
+    }
+
+
+    /**
+     * Make an untrusted value safe to place in an HTTP header (CWE-113).
+     * Removes CR, LF and other ISO control characters (except horizontal tab) so the value
+     * cannot terminate the header line or inject additional headers / a response body.
+     *
+     * @param value untrusted header value, may be null
+     * @return the value without control characters; null stays null
+     */
+    public static String sanitizeHeaderValue(String value) {
+        if (value == null) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '\t' || !Character.isISOControl(c)) {
+                sb.append(c);
+            }
+        }
+        return sb.toString();
     }
 
 
