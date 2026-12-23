@@ -1,17 +1,58 @@
 package org.joychou.controller;
 
 import com.thoughtworks.xstream.XStream;
+import com.thoughtworks.xstream.io.HierarchicalStreamReader;
+import com.thoughtworks.xstream.io.StreamException;
 import com.thoughtworks.xstream.io.xml.DomDriver;
+import com.thoughtworks.xstream.io.xml.DomReader;
 import org.joychou.dao.User;
 import org.joychou.util.WebUtils;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.xml.sax.InputSource;
 
 import javax.servlet.http.HttpServletRequest;
+import javax.xml.parsers.DocumentBuilderFactory;
+import java.io.InputStream;
+import java.io.Reader;
 
 
 @RestController
 public class XStreamRce {
+
+    /**
+     * DomDriver that parses XML with DTDs and external entities disabled (XXE protection).
+     */
+    private static class SecureDomDriver extends DomDriver {
+
+        private static DocumentBuilderFactory secureFactory() throws Exception {
+            DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+            dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+            dbf.setFeature("http://xml.org/sax/features/external-general-entities", false);
+            dbf.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+            dbf.setXIncludeAware(false);
+            dbf.setExpandEntityReferences(false);
+            return dbf;
+        }
+
+        @Override
+        public HierarchicalStreamReader createReader(Reader in) {
+            try {
+                return new DomReader(secureFactory().newDocumentBuilder().parse(new InputSource(in)));
+            } catch (Exception e) {
+                throw new StreamException(e);
+            }
+        }
+
+        @Override
+        public HierarchicalStreamReader createReader(InputStream in) {
+            try {
+                return new DomReader(secureFactory().newDocumentBuilder().parse(new InputSource(in)));
+            } catch (Exception e) {
+                throw new StreamException(e);
+            }
+        }
+    }
 
     /**
      * Fix method: update xstream to 1.4.11
@@ -23,7 +64,7 @@ public class XStreamRce {
     @PostMapping("/xstream")
     public String parseXml(HttpServletRequest request) throws Exception {
         String xml = WebUtils.getRequestBody(request);
-        XStream xstream = new XStream(new DomDriver());
+        XStream xstream = new XStream(new SecureDomDriver());
         xstream.fromXML(xml);
         return "xstream";
     }
