@@ -7,9 +7,15 @@ import org.joychou.security.SecurityUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.sql.*;
 import java.util.List;
 
@@ -41,6 +47,31 @@ public class SQLI {
 
     @Resource
     private UserMapper userMapper;
+
+    /**
+     * Authorization check for a user-supplied username reference (IDOR).
+     * Only the authenticated principal itself, or an ADMIN, may look up that username.
+     * Fails closed with {@link AccessDeniedException} (rendered as 403 by Spring Security).
+     */
+    private static void checkUserAccess(String username) {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated() || username == null) {
+            throw new AccessDeniedException("Access denied");
+        }
+        boolean isAdmin = false;
+        for (GrantedAuthority authority : auth.getAuthorities()) {
+            if ("ROLE_ADMIN".equals(authority.getAuthority())) {
+                isAdmin = true;
+                break;
+            }
+        }
+        boolean isSelf = MessageDigest.isEqual(
+                username.getBytes(StandardCharsets.UTF_8),
+                String.valueOf(auth.getName()).getBytes(StandardCharsets.UTF_8));
+        if (!isSelf && !isAdmin) {
+            throw new AccessDeniedException("Access denied");
+        }
+    }
 
 
     /**
@@ -94,6 +125,7 @@ public class SQLI {
      */
     @RequestMapping("/jdbc/sec")
     public String jdbc_sqli_sec(@RequestParam("username") String username) {
+        checkUserAccess(username);
 
         StringBuilder result = new StringBuilder();
         try {
@@ -182,6 +214,7 @@ public class SQLI {
      */
     @GetMapping("/mybatis/vuln01")
     public List<User> mybatisVuln01(@RequestParam("username") String username) {
+        checkUserAccess(username);
         return userMapper.findByUserNameVuln01(username);
     }
 
@@ -192,6 +225,7 @@ public class SQLI {
      */
     @GetMapping("/mybatis/vuln02")
     public List<User> mybatisVuln02(@RequestParam("username") String username) {
+        checkUserAccess(username);
         return userMapper.findByUserNameVuln02(username);
     }
 
@@ -224,6 +258,7 @@ public class SQLI {
      */
     @GetMapping("/mybatis/sec01")
     public User mybatisSec01(@RequestParam("username") String username) {
+        checkUserAccess(username);
         return userMapper.findByUserName(username);
     }
 
