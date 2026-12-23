@@ -39,6 +39,29 @@ public class WebUtils {
     }
 
 
+    /**
+     * Make an untrusted value safe to place in an HTTP header (CWE-113).
+     * Removes CR, LF and other ISO control characters (except horizontal tab) so the value
+     * cannot terminate the header line or inject additional headers / a response body.
+     *
+     * @param value untrusted header value, may be null
+     * @return the value without control characters; null stays null
+     */
+    public static String sanitizeHeaderValue(String value) {
+        if (value == null) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '\t' || !Character.isISOControl(c)) {
+                sb.append(c);
+            }
+        }
+        return sb.toString();
+    }
+
+
     public static String getFileExtension(String fullName) {
         Preconditions.checkNotNull(fullName);
         String fileName = (new File(fullName)).getName();
