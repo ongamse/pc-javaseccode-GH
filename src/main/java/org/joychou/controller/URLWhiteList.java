@@ -118,7 +118,11 @@ public class URLWhiteList {
         // endsWith .
         for (String domain : domainwhitelist) {
             if (host.endsWith("." + domain)) {
-                res.sendRedirect(url);
+                String target = SecurityUtil.safeRedirectUrl(url);
+                if (null == target) {
+                    return;
+                }
+                res.sendRedirect(target);
                 return;
             }
         }
