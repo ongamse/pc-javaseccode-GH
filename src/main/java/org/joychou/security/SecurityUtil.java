@@ -46,9 +46,42 @@ public class SecurityUtil {
     public static String gethost(String url) {
         try {
             URI uri = new URI(url);
-            return uri.getHost().toLowerCase();
+            String host = uri.getHost();
+            return null == host ? "" : host.toLowerCase();
         } catch (URISyntaxException e) {
             return "";
+        }
+    }
+
+
+    /**
+     * Validate a JDBC url taken from user input: fixed scheme, no properties (query / ';' / ':' options
+     * can load arbitrary socket factories or drivers), and the host must resolve only to public addresses.
+     *
+     * @param jdbcUrl url to check
+     * @param subProtocol expected jdbc sub protocol, e.g. postgresql or db2
+     * @return true when the url is allowed
+     */
+    public static boolean checkJdbcUrl(String jdbcUrl, String subProtocol) {
+        String prefix = "jdbc:" + subProtocol + "://";
+        if (null == jdbcUrl || !jdbcUrl.startsWith(prefix)) {
+            return false;
+        }
+        String rest = jdbcUrl.substring(prefix.length());
+        if (rest.indexOf('?') != -1 || rest.indexOf(';') != -1 || rest.indexOf('\\') != -1
+                || rest.indexOf('@') != -1) {
+            return false;
+        }
+        try {
+            URI uri = new URI("http://" + rest);
+            String path = uri.getRawPath();
+            if (null != uri.getRawQuery() || null != uri.getRawFragment()
+                    || (null != path && path.indexOf(':') != -1)) {
+                return false;
+            }
+            return SSRFChecker.resolveSafeHost(uri.getHost()) != null;
+        } catch (URISyntaxException e) {
+            return false;
         }
     }
 
@@ -151,7 +184,7 @@ public class SecurityUtil {
         if(url == null) {
             return false;
         }
-        return !SSRFChecker.isInternalIpByUrl(url);
+        return SSRFChecker.isSafeHttpUrl(url);
     }
 
     /**

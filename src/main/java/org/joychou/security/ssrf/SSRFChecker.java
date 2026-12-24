@@ -1,10 +1,12 @@
 package org.joychou.security.ssrf;
 
 import java.net.HttpURLConnection;
+import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.URL;
 import java.util.ArrayList;
+import java.util.regex.Pattern;
 
 import org.apache.commons.lang.StringUtils;
 import org.apache.commons.net.util.SubnetUtils;
@@ -18,6 +20,8 @@ public class SSRFChecker {
 
     private static final Logger logger = LoggerFactory.getLogger(SSRFChecker.class);
     private static String decimalIp;
+    private static final Pattern STRICT_IPV4 = Pattern.compile(
+            "^(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)(\\.(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)){3}$");
 
     public static boolean checkURLFckSSRF(String url) {
         if (null == url) {
@@ -66,7 +70,7 @@ public class SSRFChecker {
         try {
             do {
                 // 判断当前请求的URL是否是内网ip
-                if (isInternalIpByUrl(finalUrl)) {
+                if (!isSafeHttpUrl(finalUrl)) {
                     logger.error("[-] SSRF check failed. Dangerous url: " + finalUrl);
                     return false;  // 内网ip直接return，非内网ip继续判断是否有重定向
                 }
@@ -96,6 +100,89 @@ public class SSRFChecker {
             return true;  // 如果异常了，认为是安全的，防止是超时导致的异常而验证不成功。
         }
         return true; // 默认返回true
+    }
+
+
+    /**
+     * Validate an outbound url and resolve its host once. The url must be http/https, the host must
+     * be a name or a strict dotted-decimal IPv4 / IPv6 literal, and EVERY resolved address must be
+     * public (not loopback, any-local, link-local, site-local, multicast, CGNAT, IPv6 ULA or inside
+     * the configured block subnets). Callers should connect to the returned addresses (resolve-and-pin)
+     * so that a second DNS answer (DNS rebinding) cannot change the destination.
+     *
+     * @param url url to check
+     * @return the validated addresses, or null when the url is not allowed (fail closed)
+     */
+    public static InetAddress[] resolveSafeAddresses(String url) {
+        if (null == url || !SecurityUtil.isHttp(url)) {
+            return null;
+        }
+        try {
+            return resolveSafeHost(new URI(url).getHost());
+        } catch (Exception e) {
+            logger.error("resolveSafeAddresses exception " + e.getMessage());
+            return null;
+        }
+    }
+
+
+    /**
+     * Resolve a host name once and make sure every answer is a public address. Also usable as the
+     * resolver of an HTTP client, so the address that was validated is the address that is connected to.
+     *
+     * @param host host name or ip literal
+     * @return the validated addresses, or null when the host is not allowed (fail closed)
+     */
+    public static InetAddress[] resolveSafeHost(String host) {
+        if (null == host || host.isEmpty()) {
+            return null;
+        }
+        try {
+            // Ambiguous numeric hosts (octal, short forms, ...) are rejected instead of guessed.
+            if (isNumberOrDot(host) && !STRICT_IPV4.matcher(host).matches()) {
+                return null;
+            }
+            InetAddress[] addrs = InetAddress.getAllByName(host);
+            if (addrs.length == 0) {
+                return null;
+            }
+            for (InetAddress addr : addrs) {
+                if (isBlockedAddress(addr)) {
+                    logger.error("[-] SSRF check failed. Internal IP: " + addr.getHostAddress());
+                    return null;
+                }
+            }
+            return addrs;
+        } catch (Exception e) {
+            logger.error("resolveSafeHost exception " + e.getMessage());
+            return null;
+        }
+    }
+
+
+    /**
+     * @return true when the url is http/https and resolves only to public addresses.
+     */
+    public static boolean isSafeHttpUrl(String url) {
+        return resolveSafeAddresses(url) != null;
+    }
+
+
+    private static boolean isBlockedAddress(InetAddress addr) {
+        if (addr.isAnyLocalAddress() || addr.isLoopbackAddress() || addr.isLinkLocalAddress()
+                || addr.isSiteLocalAddress() || addr.isMulticastAddress()) {
+            return true;
+        }
+        byte[] b = addr.getAddress();
+        if (addr instanceof Inet4Address) {
+            // 100.64.0.0/10 carrier-grade NAT
+            if ((b[0] & 0xff) == 100 && (b[1] & 0xc0) == 64) {
+                return true;
+            }
+            return isInternalIp(addr.getHostAddress());
+        }
+        // fc00::/7 unique local addresses
+        return (b[0] & 0xfe) == 0xfc;
     }
 
 
@@ -289,12 +376,12 @@ public class SSRFChecker {
      */
     private static String url2host(String url) {
         try {
-            // use URI instead of URL
-            URI u = new URI(url);
-            if (SecurityUtil.isHttp(url)) {
-                return u.getHost();
+            // only http/https is ever parsed; use URI instead of URL
+            if (!SecurityUtil.isHttp(url)) {
+                return "";
             }
-            return "";
+            String host = new URI(url).getHost();
+            return null == host ? "" : host;
         } catch (Exception e) {
             return "";
         }

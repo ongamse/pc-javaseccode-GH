@@ -109,10 +109,17 @@ public class URLWhiteList {
         String host = u.getHost();
         logger.info("host:  " + host);
 
+        // The host that is whitelisted must be the host the redirect really targets (URI parsing,
+        // not java.net.URL), otherwise a backslash/userinfo url bypasses the whitelist.
+        if (!host.equalsIgnoreCase(SecurityUtil.gethost(url))) {
+            return;
+        }
+
         // endsWith .
         for (String domain : domainwhitelist) {
             if (host.endsWith("." + domain)) {
                 res.sendRedirect(url);
+                return;
             }
         }
 
