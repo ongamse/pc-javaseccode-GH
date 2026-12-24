@@ -27,7 +27,17 @@ public class WebUtils {
     }
 
 
+    private static final java.util.regex.Pattern JSONP_CALLBACK = java.util.regex.Pattern.compile("^[a-zA-Z0-9_$.]+$");
+
+    /** Allow only plain identifier / dotted-name JSONP callbacks (no markup or script syntax). */
+    public static boolean isSafeJsonpCallback(String callback) {
+        return callback != null && JSONP_CALLBACK.matcher(callback).matches();
+    }
+
     public static String json2Jsonp(String callback, String jsonStr) {
+        if (callback != null && !isSafeJsonpCallback(callback)) {
+            return "error";
+        }
         return HtmlUtils.htmlEscape(callback) + "(" + jsonStr + ")";
     }
 
