@@ -4,6 +4,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.*;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
 
 /**
  * RASP：Hook java/io/ObjectInputStream类的resolveClass方法
@@ -14,6 +17,15 @@ import java.io.*;
 public class AntObjectInputStream extends ObjectInputStream {
 
     protected final Logger logger= LoggerFactory.getLogger(AntObjectInputStream.class);
+
+    private static final Set<String> ALLOWED_CLASSES = new HashSet<String>(Arrays.asList(
+            "org.joychou.dao.User",
+            "org.joychou.security.AntObjectInputStream$MyObject",
+            "java.lang.String",
+            "java.lang.Number",
+            "java.lang.Integer",
+            "java.lang.Long",
+            "java.lang.Boolean"));
 
     public AntObjectInputStream(InputStream inputStream) throws IOException {
         super(inputStream);
@@ -44,6 +56,20 @@ public class AntObjectInputStream extends ObjectInputStream {
             if (className.startsWith(denyClass)) {
                 throw new InvalidClassException("Unauthorized deserialization attempt", className);
             }
+        }
+
+        // Allowlist: only explicitly permitted classes may be deserialized.
+        String checkName = className;
+        while (checkName.startsWith("[")) {          // unwrap array descriptors
+            checkName = checkName.substring(1);
+        }
+        if (checkName.startsWith("L") && checkName.endsWith(";")) {
+            checkName = checkName.substring(1, checkName.length() - 1);
+        } else if (className.startsWith("[") && checkName.length() == 1) {
+            return super.resolveClass(desc);          // primitive array
+        }
+        if (!ALLOWED_CLASSES.contains(checkName)) {
+            throw new InvalidClassException("Unauthorized deserialization attempt", className);
         }
 
         return super.resolveClass(desc);
