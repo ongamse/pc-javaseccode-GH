@@ -289,6 +289,22 @@ public class SecurityUtil {
     }
 
 
+    /**
+     * Return the request Origin only when it is on the safe-domain allowlist ({@link #checkURL(String)}),
+     * otherwise null. Use it as the only source for Access-Control-Allow-Origin when credentials are allowed.
+     *
+     * @param origin value of the request Origin header, may be null
+     * @return the allowlisted origin without control characters; null when absent or not allowed
+     */
+    public static String safeCorsOrigin(String origin) {
+        String checked = checkURL(origin);
+        if (null == checked) {
+            return null;
+        }
+        return safeHeaderValue(checked);
+    }
+
+
     public static String cmdFilter(String input) {
         if (!FILTER_PATTERN.matcher(input).matches()) {
             return null;
