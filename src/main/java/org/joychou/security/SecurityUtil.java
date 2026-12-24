@@ -237,6 +237,29 @@ public class SecurityUtil {
     }
 
 
+    /**
+     * Make an untrusted value safe to write into an HTTP response header (prevents CRLF / response
+     * splitting). Removes CR, LF and all other control characters, including the Unicode line separators.
+     *
+     * @param value untrusted header value, may be null
+     * @return the value without control characters; null when the input is null
+     */
+    public static String safeHeaderValue(String value) {
+        if (null == value) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            if (ch < 0x20 || ch == 0x7f || ch == 0x85 || ch == 0x2028 || ch == 0x2029) {
+                continue;
+            }
+            sb.append(ch);
+        }
+        return sb.toString();
+    }
+
+
     public static String cmdFilter(String input) {
         if (!FILTER_PATTERN.matcher(input).matches()) {
             return null;
