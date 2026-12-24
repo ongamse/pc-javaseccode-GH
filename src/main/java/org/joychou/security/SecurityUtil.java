@@ -12,12 +12,17 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URLDecoder;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 
 public class SecurityUtil {
 
     private static final Pattern FILTER_PATTERN = Pattern.compile("^[a-zA-Z0-9_/\\.-]+$");
+    private static final Set<String> ALLOWED_COMMANDS = new HashSet<String>(
+            Arrays.asList("whoami", "id", "pwd", "date", "hostname", "uname", "uptime", "ls", "echo"));
     private static Logger logger = LoggerFactory.getLogger(SecurityUtil.class);
 
 
@@ -205,6 +210,30 @@ public class SecurityUtil {
         }
 
         return input;
+    }
+
+
+    /**
+     * Split a command line into an argv array without involving a shell. The executable must be in
+     * the allowlist and every argument must pass {@link #cmdFilter(String)}.
+     *
+     * @param cmd command line, e.g. "ls -la /tmp"
+     * @return argv array, or null when the command is not allowed
+     */
+    public static String[] safeCommand(String cmd) {
+        if (null == cmd || cmd.trim().isEmpty()) {
+            return null;
+        }
+        String[] argv = cmd.trim().split("\\s+");
+        if (!ALLOWED_COMMANDS.contains(argv[0])) {
+            return null;
+        }
+        for (int i = 1; i < argv.length; i++) {
+            if (null == cmdFilter(argv[i])) {
+                return null;
+            }
+        }
+        return argv;
     }
 
 
