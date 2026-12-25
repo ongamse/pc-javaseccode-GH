@@ -28,7 +28,19 @@ public class WebUtils {
 
 
     public static String json2Jsonp(String callback, String jsonStr) {
-        return HtmlUtils.htmlEscape(callback) + "(" + jsonStr + ")";
+        // '<', '>' and '&' only occur inside JSON strings, where the \\uXXXX form is equivalent.
+        String safeJson = jsonStr == null ? "" : jsonStr
+                .replace("<", "\\u003c")
+                .replace(">", "\\u003e")
+                .replace("&", "\\u0026");
+        return HtmlUtils.htmlEscape(callback) + "(" + safeJson + ")";
+    }
+
+    /**
+     * A JSONP callback must be a plain JavaScript identifier / dotted path.
+     */
+    public static boolean isSafeJsonpCallback(String callback) {
+        return callback != null && callback.matches("^[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)*$");
     }
 
 
