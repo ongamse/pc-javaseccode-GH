@@ -100,18 +100,20 @@ public class URLWhiteList {
 
         logger.info("url:  " + url);
 
-        if (!SecurityUtil.isHttp(url)) {
+        // java.net.URI is strict (rejects "\\", userinfo, etc.), so the host we check is the host that is redirected to.
+        String target = SecurityUtil.strictHttpUrl(url);
+        if (target == null) {
             return;
         }
 
-        // java.net.URI is strict (rejects "\\" etc.), so the host we check is the host that is redirected to.
-        String host = SecurityUtil.gethost(url);
+        String host = SecurityUtil.gethost(target);
         logger.info("host:  " + host);
 
         // endsWith .
         for (String domain : domainwhitelist) {
             if (host.endsWith("." + domain)) {
-                res.sendRedirect(url);
+                res.sendRedirect(target);
+                return;
             }
         }
 

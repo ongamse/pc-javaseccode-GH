@@ -57,6 +57,66 @@ public class SecurityUtil {
 
 
     /**
+     * Strictly parse an absolute http(s) url with {@link java.net.URI}. Anything the strict parser rejects
+     * (backslash, spaces, CR/LF and other control characters) is refused, so the host that is validated is the
+     * host a browser will be sent to. Urls without a host or with userinfo (<code>http://a@b</code>) are refused.
+     *
+     * @param url url
+     * @return the parsed url in ASCII form, or null if it is not a plain absolute http(s) url
+     */
+    public static String strictHttpUrl(String url) {
+        if (!isHttp(url)) {
+            return null;
+        }
+        try {
+            URI uri = new URI(url);
+            if (uri.getHost() == null || uri.getRawUserInfo() != null) {
+                return null;
+            }
+            return uri.toASCIIString();
+        } catch (URISyntaxException e) {
+            return null;
+        }
+    }
+
+
+    /**
+     * Validate a redirect target. Only a same-site absolute path (<code>/a/b</code>) or an absolute http(s) url
+     * whose host is in the safe domain list ({@link #checkURL(String)}) is accepted.
+     * Protocol-relative (<code>//host</code>), backslash and control character tricks are refused.
+     *
+     * @param url redirect target supplied by a client
+     * @return the url to redirect to if it is safe, otherwise null
+     */
+    public static String checkRedirectURL(String url) {
+        if (url == null || url.isEmpty()) {
+            return null;
+        }
+
+        if (url.startsWith("/")) {
+            if (url.startsWith("//")) {
+                return null;
+            }
+            try {
+                URI uri = new URI(url);
+                if (uri.getScheme() != null || uri.getRawAuthority() != null) {
+                    return null;
+                }
+                return uri.toASCIIString();
+            } catch (URISyntaxException e) {
+                return null;
+            }
+        }
+
+        String strict = strictHttpUrl(url);
+        if (strict == null || checkURL(strict) == null) {
+            return null;
+        }
+        return strict;
+    }
+
+
+    /**
      * Validate a JDBC url supplied by a client before it is passed to the driver.
      * Only <code>jdbc:&lt;subprotocol&gt;://host[:port][/database]</code> is accepted. Connection
      * properties (<code>?a=b</code>, <code>:a=b;</code>, <code>;a=b</code>, ...) are rejected, which
