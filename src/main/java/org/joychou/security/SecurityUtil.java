@@ -16,6 +16,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 
@@ -34,7 +35,7 @@ public class SecurityUtil {
      * @return true or false
      */
     public static boolean isHttp(String url) {
-        return url.startsWith("http://") || url.startsWith("https://");
+        return url != null && (url.startsWith("http://") || url.startsWith("https://"));
     }
 
 
@@ -42,15 +43,47 @@ public class SecurityUtil {
      * Get http url host.
      *
      * @param url url
-     * @return host
+     * @return host, or empty string if the url is malformed or has no host
      */
     public static String gethost(String url) {
         try {
             URI uri = new URI(url);
-            return uri.getHost().toLowerCase();
-        } catch (URISyntaxException e) {
+            String host = uri.getHost();
+            return host == null ? "" : host.toLowerCase();
+        } catch (URISyntaxException | NullPointerException e) {
             return "";
         }
+    }
+
+
+    /**
+     * Validate a JDBC url supplied by a client before it is passed to the driver.
+     * Only <code>jdbc:&lt;subprotocol&gt;://host[:port][/database]</code> is accepted. Connection
+     * properties (<code>?a=b</code>, <code>:a=b;</code>, <code>;a=b</code>, ...) are rejected, which
+     * blocks dangerous options such as autoDeserialize, allowLoadLocalInfile, socketFactory,
+     * sslfactory, init=, clientRerouteServerListJNDIName and similar gadget-loading properties.
+     * The host must be a plain host name or IPv4 address that does not resolve to an internal address.
+     *
+     * @param jdbcUrl     the jdbc url to check
+     * @param subprotocol allowed jdbc subprotocol, e.g. <code>postgresql</code> or <code>db2</code>
+     * @return the original url if it is safe, otherwise null
+     */
+    public static String checkJdbcURL(String jdbcUrl, String subprotocol) {
+        if (jdbcUrl == null || subprotocol == null) {
+            return null;
+        }
+
+        Matcher m = Pattern.compile("^jdbc:" + Pattern.quote(subprotocol)
+                + "://([A-Za-z0-9.-]{1,253})(?::([0-9]{1,5}))?(?:/([A-Za-z0-9_.-]{1,128}))?$").matcher(jdbcUrl);
+        if (!m.matches()) {
+            return null;
+        }
+
+        String host = m.group(1);
+        if (host.startsWith(".") || host.startsWith("-") || SSRFChecker.isInternalIpByUrl("http://" + host)) {
+            return null;
+        }
+        return jdbcUrl;
     }
 
 
