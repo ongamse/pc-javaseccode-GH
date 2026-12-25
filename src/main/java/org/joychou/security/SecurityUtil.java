@@ -12,12 +12,19 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URLDecoder;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 
 public class SecurityUtil {
 
     private static final Pattern FILTER_PATTERN = Pattern.compile("^[a-zA-Z0-9_/\\.-]+$");
+    private static final Set<String> ALLOWED_COMMANDS = Collections.unmodifiableSet(
+            new HashSet<String>(Arrays.asList("whoami", "id", "date", "hostname", "uname", "pwd", "ls")));
     private static Logger logger = LoggerFactory.getLogger(SecurityUtil.class);
 
 
@@ -28,7 +35,7 @@ public class SecurityUtil {
      * @return true or false
      */
     public static boolean isHttp(String url) {
-        return url.startsWith("http://") || url.startsWith("https://");
+        return url != null && (url.startsWith("http://") || url.startsWith("https://"));
     }
 
 
@@ -36,15 +43,107 @@ public class SecurityUtil {
      * Get http url host.
      *
      * @param url url
-     * @return host
+     * @return host, or empty string if the url is malformed or has no host
      */
     public static String gethost(String url) {
         try {
             URI uri = new URI(url);
-            return uri.getHost().toLowerCase();
-        } catch (URISyntaxException e) {
+            String host = uri.getHost();
+            return host == null ? "" : host.toLowerCase();
+        } catch (URISyntaxException | NullPointerException e) {
             return "";
         }
+    }
+
+
+    /**
+     * Strictly parse an absolute http(s) url with {@link java.net.URI}. Anything the strict parser rejects
+     * (backslash, spaces, CR/LF and other control characters) is refused, so the host that is validated is the
+     * host a browser will be sent to. Urls without a host or with userinfo (<code>http://a@b</code>) are refused.
+     *
+     * @param url url
+     * @return the parsed url in ASCII form, or null if it is not a plain absolute http(s) url
+     */
+    public static String strictHttpUrl(String url) {
+        if (!isHttp(url)) {
+            return null;
+        }
+        try {
+            URI uri = new URI(url);
+            if (uri.getHost() == null || uri.getRawUserInfo() != null) {
+                return null;
+            }
+            return uri.toASCIIString();
+        } catch (URISyntaxException e) {
+            return null;
+        }
+    }
+
+
+    /**
+     * Validate a redirect target. Only a same-site absolute path (<code>/a/b</code>) or an absolute http(s) url
+     * whose host is in the safe domain list ({@link #checkURL(String)}) is accepted.
+     * Protocol-relative (<code>//host</code>), backslash and control character tricks are refused.
+     *
+     * @param url redirect target supplied by a client
+     * @return the url to redirect to if it is safe, otherwise null
+     */
+    public static String checkRedirectURL(String url) {
+        if (url == null || url.isEmpty()) {
+            return null;
+        }
+
+        if (url.startsWith("/")) {
+            if (url.startsWith("//")) {
+                return null;
+            }
+            try {
+                URI uri = new URI(url);
+                if (uri.getScheme() != null || uri.getRawAuthority() != null) {
+                    return null;
+                }
+                return uri.toASCIIString();
+            } catch (URISyntaxException e) {
+                return null;
+            }
+        }
+
+        String strict = strictHttpUrl(url);
+        if (strict == null || checkURL(strict) == null) {
+            return null;
+        }
+        return strict;
+    }
+
+
+    /**
+     * Validate a JDBC url supplied by a client before it is passed to the driver.
+     * Only <code>jdbc:&lt;subprotocol&gt;://host[:port][/database]</code> is accepted. Connection
+     * properties (<code>?a=b</code>, <code>:a=b;</code>, <code>;a=b</code>, ...) are rejected, which
+     * blocks dangerous options such as autoDeserialize, allowLoadLocalInfile, socketFactory,
+     * sslfactory, init=, clientRerouteServerListJNDIName and similar gadget-loading properties.
+     * The host must be a plain host name or IPv4 address that does not resolve to an internal address.
+     *
+     * @param jdbcUrl     the jdbc url to check
+     * @param subprotocol allowed jdbc subprotocol, e.g. <code>postgresql</code> or <code>db2</code>
+     * @return the original url if it is safe, otherwise null
+     */
+    public static String checkJdbcURL(String jdbcUrl, String subprotocol) {
+        if (jdbcUrl == null || subprotocol == null) {
+            return null;
+        }
+
+        Matcher m = Pattern.compile("^jdbc:" + Pattern.quote(subprotocol)
+                + "://([A-Za-z0-9.-]{1,253})(?::([0-9]{1,5}))?(?:/([A-Za-z0-9_.-]{1,128}))?$").matcher(jdbcUrl);
+        if (!m.matches()) {
+            return null;
+        }
+
+        String host = m.group(1);
+        if (host.startsWith(".") || host.startsWith("-") || SSRFChecker.isInternalIpByUrl("http://" + host)) {
+            return null;
+        }
+        return jdbcUrl;
     }
 
 
@@ -200,11 +299,36 @@ public class SecurityUtil {
 
 
     public static String cmdFilter(String input) {
-        if (!FILTER_PATTERN.matcher(input).matches()) {
+        if (input == null || !FILTER_PATTERN.matcher(input).matches()) {
             return null;
         }
 
         return input;
+    }
+
+
+    /**
+     * Split a command line into an argv array for ProcessBuilder (no shell).
+     * The program name must be in the allowlist and every argument must match
+     * <code>[a-zA-Z0-9_/.-]+</code>.
+     *
+     * @param cmd command line, e.g. "ls -la /tmp"
+     * @return argv array, or null if the command is not allowed
+     */
+    public static String[] cmdArgvFilter(String cmd) {
+        if (cmd == null || cmd.trim().isEmpty()) {
+            return null;
+        }
+        String[] argv = cmd.trim().split("\\s+");
+        if (!ALLOWED_COMMANDS.contains(argv[0])) {
+            return null;
+        }
+        for (String arg : argv) {
+            if (cmdFilter(arg) == null) {
+                return null;
+            }
+        }
+        return argv;
     }
 
 
@@ -246,6 +370,27 @@ public class SecurityUtil {
             }
         }
 
+        return sb.toString();
+    }
+
+    /**
+     * Remove CR, LF and all other control characters so that a client supplied value
+     * cannot split the HTTP response (CWE-113) when it is written into a response header.
+     *
+     * @param value untrusted header value
+     * @return the value without control characters; null if the input is null
+     */
+    public static String sanitizeHeaderValue(String value) {
+        if (value == null) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            if (ch >= 0x20 && ch != 0x7f) {
+                sb.append(ch);
+            }
+        }
         return sb.toString();
     }
 

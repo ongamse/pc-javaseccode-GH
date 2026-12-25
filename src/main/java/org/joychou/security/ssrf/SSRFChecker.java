@@ -1,6 +1,7 @@
 package org.joychou.security.ssrf;
 
 import java.net.HttpURLConnection;
+import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.URL;
@@ -71,7 +72,9 @@ public class SSRFChecker {
                     return false;  // 内网ip直接return，非内网ip继续判断是否有重定向
                 }
 
-                connection = (HttpURLConnection) new URL(finalUrl).openConnection();
+                // Only http/https may be requested. isInternalIpByUrl() already rejects other schemes.
+                URL checkedUrl = new URL(finalUrl);
+                connection = (HttpURLConnection) checkedUrl.openConnection();
                 connection.setInstanceFollowRedirects(false);
                 connection.setUseCaches(false); // 设置为false，手动处理跳转，可以拿到每个跳转的URL
                 connection.setConnectTimeout(connectTime);
@@ -82,7 +85,8 @@ public class SSRFChecker {
                     String redirectedUrl = connection.getHeaderField("Location");
                     if (null == redirectedUrl)
                         break;
-                    finalUrl = redirectedUrl;
+                    // Location may be relative; resolve it against the current url before re-validating.
+                    finalUrl = new URL(checkedUrl, redirectedUrl).toString();
                     i += 1;  // 重定向次数加1
                     logger.info("redirected url: " + finalUrl);
                     if (i == checkTimes) {
@@ -93,7 +97,9 @@ public class SSRFChecker {
             } while (connection.getResponseCode() != HttpURLConnection.HTTP_OK);
             connection.disconnect();
         } catch (Exception e) {
-            return true;  // 如果异常了，认为是安全的，防止是超时导致的异常而验证不成功。
+            // Fail closed: a url that cannot be checked is not trusted.
+            logger.error("[-] SSRF check failed. Exception: " + e.getMessage());
+            return false;
         }
         return true; // 默认返回true
     }
@@ -132,12 +138,32 @@ public class SSRFChecker {
             return true;
         }
 
-        ArrayList<String> blackSubnets = WebConfig.getSsrfBlockIps();
-        for (String subnet : blackSubnets) {
-            SubnetUtils utils = new SubnetUtils(subnet);
-            if (utils.getInfo().isInRange(strIP)) {
-                logger.error("[-] SSRF check failed. Internal IP: " + strIP);
-                return true;
+        InetAddress addr;
+        try {
+            // strIP is a literal ip (see host2ip), so no dns request is sent here.
+            addr = InetAddress.getByName(strIP);
+        } catch (Exception e) {
+            logger.error("[-] SSRF check failed. Illegal IP: " + strIP);
+            return true;
+        }
+
+        // loopback, wildcard, link-local (169.254.0.0/16 cloud metadata, fe80::/10), site-local, multicast
+        if (addr.isAnyLocalAddress() || addr.isLoopbackAddress() || addr.isLinkLocalAddress()
+                || addr.isSiteLocalAddress() || addr.isMulticastAddress()) {
+            logger.error("[-] SSRF check failed. Internal IP: " + strIP);
+            return true;
+        }
+
+        // The configured subnets are IPv4 only.
+        if (addr instanceof Inet4Address) {
+            ArrayList<String> blackSubnets = WebConfig.getSsrfBlockIps();
+            for (String subnet : blackSubnets) {
+                SubnetUtils utils = new SubnetUtils(subnet);
+                utils.setInclusiveHostCount(true);
+                if (utils.getInfo().isInRange(addr.getHostAddress())) {
+                    logger.error("[-] SSRF check failed. Internal IP: " + strIP);
+                    return true;
+                }
             }
         }
 
@@ -291,7 +317,7 @@ public class SSRFChecker {
         try {
             // use URI instead of URL
             URI u = new URI(url);
-            if (SecurityUtil.isHttp(url)) {
+            if (SecurityUtil.isHttp(url) && u.getHost() != null) {
                 return u.getHost();
             }
             return "";

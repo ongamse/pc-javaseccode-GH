@@ -56,7 +56,19 @@
                     if (r.redirectUrl == '') {
                         location.href = ctx + "index";
                     } else {
-                        location.href = r.redirectUrl;
+                        // only navigate to same-origin http(s) URLs (blocks javascript:/data: URLs)
+                        var target;
+                        try {
+                            target = new URL(r.redirectUrl, location.href);
+                        } catch (e) {
+                            target = null;
+                        }
+                        if (target && (target.protocol === "http:" || target.protocol === "https:")
+                                && target.origin === location.origin) {
+                            location.href = target.href;
+                        } else {
+                            location.href = ctx + "index";
+                        }
                     }
                 } else {
                     alert(r.message);
