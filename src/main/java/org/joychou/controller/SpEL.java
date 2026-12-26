@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Collections;
+import org.springframework.web.util.HtmlUtils;
 
 
 /**
@@ -36,7 +37,7 @@ public class SpEL {
         ExpressionParser parser = new SpelExpressionParser();
         // Spring 4.3.6 has no SimpleEvaluationContext, so build an equivalent locked-down context:
         // no type references (T(..)/new), no method calls, no property access, no bean references.
-        return parser.parseExpression(expression).getValue(restrictedContext()).toString();
+        return HtmlUtils.htmlEscape(parser.parseExpression(expression).getValue(restrictedContext()).toString());
     }
 
     private static StandardEvaluationContext restrictedContext() {

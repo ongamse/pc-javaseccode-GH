@@ -21,6 +21,7 @@ import org.joychou.util.WebUtils;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import java.security.Principal;
+import org.springframework.web.util.HtmlUtils;
 
 
 /**
@@ -131,7 +132,7 @@ public class Jsonp {
 
         String callback = request.getParameter("fastjsonpCallback");
         if (StringUtils.isNotBlank(callback)) {
-            JSONPObject jsonpObj = new JSONPObject(callback);
+            JSONPObject jsonpObj = new JSONPObject(HtmlUtils.htmlEscape(callback));
             jsonpObj.addParameter(csrfToken);
             return jsonpObj.toString();
         } else {
