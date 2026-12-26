@@ -12,12 +12,19 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URLDecoder;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 
 public class SecurityUtil {
 
     private static final Pattern FILTER_PATTERN = Pattern.compile("^[a-zA-Z0-9_/\\.-]+$");
+    private static final Pattern OPTION_PATTERN = Pattern.compile("^-[a-zA-Z]{1,8}$");
+    private static final Pattern HOST_PATTERN = Pattern.compile("^[a-zA-Z0-9][a-zA-Z0-9.-]*(:[0-9]{1,5})?$");
+    private static final Set<String> ALLOWED_COMMANDS = new HashSet<String>(
+            Arrays.asList("whoami", "id", "date", "hostname", "uname", "pwd", "uptime"));
     private static Logger logger = LoggerFactory.getLogger(SecurityUtil.class);
 
 
@@ -199,8 +206,46 @@ public class SecurityUtil {
     }
 
 
+    /**
+     * Parse a user supplied command line into a shell-free argv. Only allowlisted
+     * programs with simple short options (e.g. <code>-a</code>) are accepted.
+     *
+     * @param cmd command line, e.g. <code>uname -a</code>
+     * @return argv for ProcessBuilder / Runtime.exec(String[]), or null if not allowed
+     */
+    public static String[] safeCommandArgv(String cmd) {
+        if (cmd == null || cmd.trim().isEmpty()) {
+            return null;
+        }
+        String[] tokens = cmd.trim().split("\\s+");
+        if (tokens.length > 4 || !ALLOWED_COMMANDS.contains(tokens[0])) {
+            return null;
+        }
+        for (int i = 1; i < tokens.length; i++) {
+            if (!OPTION_PATTERN.matcher(tokens[i]).matches()) {
+                return null;
+            }
+        }
+        return tokens;
+    }
+
+
+    /**
+     * Allow only a plain host[:port] value (e.g. from the Host header) to be used as a command argument.
+     *
+     * @param host host value
+     * @return the host, or null if it is not a plain host[:port]
+     */
+    public static String hostArgFilter(String host) {
+        if (host == null || !HOST_PATTERN.matcher(host).matches()) {
+            return null;
+        }
+        return host;
+    }
+
+
     public static String cmdFilter(String input) {
-        if (!FILTER_PATTERN.matcher(input).matches()) {
+        if (input == null || !FILTER_PATTERN.matcher(input).matches()) {
             return null;
         }
 
@@ -246,6 +291,27 @@ public class SecurityUtil {
             }
         }
 
+        return sb.toString();
+    }
+
+    /**
+     * Remove CR, LF and other control characters (except horizontal tab) so the value
+     * can be safely placed in an HTTP response header or cookie value.
+     *
+     * @param value untrusted header value
+     * @return sanitized value, or null if the input is null
+     */
+    public static String stripCRLF(String value) {
+        if (value == null) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            if (ch == '\t' || (ch >= 0x20 && ch != 0x7f)) {
+                sb.append(ch);
+            }
+        }
         return sb.toString();
     }
 

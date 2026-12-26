@@ -6,6 +6,7 @@ import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.bind.annotation.RestController;
 
 import javax.servlet.http.HttpServletRequest;
+import org.springframework.web.util.HtmlUtils;
 
 /**
  * Java get real ip. More details: https://joychou.org/web/how-to-get-real-ip.html
@@ -31,14 +32,12 @@ public class IPForge {
     @RequestMapping("/proxy")
     @ResponseBody
     public static String proxy(HttpServletRequest request) {
-        String ip = request.getHeader("X-Real-IP");
-        if (StringUtils.isNotBlank(ip)) {
-            return ip;
-        } else {
-            String remoteAddr = request.getRemoteAddr();
-            if (StringUtils.isNotBlank(remoteAddr)) {
-                return remoteAddr;
-            }
+        // Do not trust client-controlled headers (X-Real-IP / X-Forwarded-For); they are spoofable.
+        // Behind a trusted reverse proxy, configure the container (e.g. server.use-forward-headers /
+        // RemoteIpValve) so that getRemoteAddr() already reflects the real client address.
+        String remoteAddr = request.getRemoteAddr();
+        if (StringUtils.isNotBlank(remoteAddr)) {
+            return HtmlUtils.htmlEscape(remoteAddr);
         }
         return "";
     }

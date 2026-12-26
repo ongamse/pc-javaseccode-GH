@@ -12,6 +12,7 @@ import org.apache.http.impl.client.HttpClients;
 import org.apache.http.impl.nio.client.CloseableHttpAsyncClient;
 import org.apache.http.impl.nio.client.HttpAsyncClients;
 import org.apache.http.util.EntityUtils;
+import org.joychou.security.SecurityUtil;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.slf4j.Logger;
@@ -35,7 +36,25 @@ public class HttpUtils {
 
     private final static Logger logger = LoggerFactory.getLogger(HttpUtils.class);
 
+    /**
+     * Only allow http/https urls whose host does not resolve to an internal address.
+     *
+     * @param url http request url
+     * @throws IOException if the url is not allowed
+     */
+    private static void checkUrl(String url) throws IOException {
+        if (url == null || !SecurityUtil.isHttp(url) || !SecurityUtil.checkSSRFWithoutRedirect(url)) {
+            throw new IOException("[-] SSRF check failed");
+        }
+    }
+
     public static String commonHttpClient(String url) {
+
+        try {
+            checkUrl(url);
+        } catch (IOException e) {
+            return "Error: " + e.getMessage();
+        }
 
         HttpClient client = new HttpClient();
         GetMethod method = new GetMethod(url);
@@ -56,6 +75,7 @@ public class HttpUtils {
 
     public static String request(String url) {
         try {
+            checkUrl(url);
             return Request.Get(url).execute().returnContent().toString();
         } catch (Exception e) {
             return e.getMessage();
@@ -69,6 +89,7 @@ public class HttpUtils {
 
         try {
 
+            checkUrl(url);
             CloseableHttpClient client = HttpClients.createDefault();
             HttpGet httpGet = new HttpGet(url);
             // set redirect enable false
@@ -91,6 +112,7 @@ public class HttpUtils {
 
     public static String URLConnection(String url) {
         try {
+            checkUrl(url);
             URL u = new URL(url);
             URLConnection urlConnection = u.openConnection();
             BufferedReader in = new BufferedReader(new InputStreamReader(urlConnection.getInputStream())); //send request
@@ -115,6 +137,7 @@ public class HttpUtils {
      */
     public static String HttpURLConnection(String url) {
         try {
+            checkUrl(url);
             URL u = new URL(url);
             URLConnection urlConnection = u.openConnection();
             HttpURLConnection conn = (HttpURLConnection) urlConnection;
@@ -144,6 +167,7 @@ public class HttpUtils {
      */
     public static String Jsoup(String url) {
         try {
+            checkUrl(url);
             Document doc = Jsoup.connect(url)
 //                    .followRedirects(false)
                     .timeout(3000)
@@ -162,6 +186,7 @@ public class HttpUtils {
      * UserAgent is <code>okhttp/2.5.0</code>.
      */
     public static String okhttp(String url) throws IOException {
+        checkUrl(url);
         OkHttpClient client = new OkHttpClient();
 //         client.setFollowRedirects(false);
         com.squareup.okhttp.Request ok_http = new com.squareup.okhttp.Request.Builder().url(url).build();
@@ -178,7 +203,14 @@ public class HttpUtils {
      */
     public static void imageIO(String url) {
         try {
+            checkUrl(url);
             URL u = new URL(url);
+            // Only remote http(s) resources; reject file:, jar:, etc. which would read local paths.
+            String protocol = u.getProtocol();
+            if (!"http".equalsIgnoreCase(protocol) && !"https".equalsIgnoreCase(protocol)) {
+                logger.error("Illegal url protocol: {}", protocol);
+                return;
+            }
             ImageIO.read(u); // send request
         } catch (IOException e) {
             logger.error(e.getMessage());
@@ -195,6 +227,7 @@ public class HttpUtils {
      */
     public static void IOUtils(String url) {
         try {
+            checkUrl(url);
             IOUtils.toByteArray(URI.create(url));
         } catch (IOException e) {
             logger.error(e.getMessage());
@@ -205,6 +238,7 @@ public class HttpUtils {
     public static String HttpAsyncClients(String url) {
         CloseableHttpAsyncClient httpclient = HttpAsyncClients.createDefault();
         try {
+            checkUrl(url);
             httpclient.start();
             final HttpGet request = new HttpGet(url);
             Future<HttpResponse> future = httpclient.execute(request, null);

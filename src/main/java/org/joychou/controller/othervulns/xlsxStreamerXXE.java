@@ -8,9 +8,17 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.multipart.MultipartFile;
+import org.xml.sax.helpers.DefaultHandler;
 
+import javax.xml.parsers.SAXParserFactory;
+import java.io.ByteArrayInputStream;
 import java.io.FileInputStream;
+import java.io.FilterInputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.util.Locale;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 
 /**
@@ -34,7 +42,44 @@ public class xlsxStreamerXXE {
 
     @PostMapping("/readxlsx")
     public void xllx_streamer_xxe(MultipartFile file) throws IOException {
-        StreamingReader.builder().open(file.getInputStream());
+        byte[] content = file.getBytes();
+        rejectDoctypeAndEntities(content);
+        StreamingReader.builder().open(new ByteArrayInputStream(content));
+    }
+
+    /**
+     * Fail closed when any XML part of the xlsx package declares a DOCTYPE / entities (XXE).
+     * Each part is parsed with a hardened SAX parser before the workbook is opened.
+     */
+    private static void rejectDoctypeAndEntities(byte[] xlsx) throws IOException {
+        try {
+            SAXParserFactory spf = SAXParserFactory.newInstance();
+            spf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+            spf.setFeature("http://xml.org/sax/features/external-general-entities", false);
+            spf.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+
+            try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(xlsx))) {
+                ZipEntry entry;
+                while ((entry = zis.getNextEntry()) != null) {
+                    String name = entry.getName().toLowerCase(Locale.ROOT);
+                    if (entry.isDirectory() || !(name.endsWith(".xml") || name.endsWith(".rels"))) {
+                        continue;
+                    }
+                    // The parser closes its input at end of document; keep the zip stream open.
+                    InputStream part = new FilterInputStream(zis) {
+                        @Override
+                        public void close() {
+                            // no-op
+                        }
+                    };
+                    spf.newSAXParser().parse(part, new DefaultHandler());
+                }
+            }
+        } catch (IOException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IOException("Rejected xlsx: unsafe or malformed XML part", e);
+        }
     }
 
 
