@@ -128,7 +128,7 @@ public class SSRF {
             }
             String downLoadImgFileName = WebUtils.getNameWithoutExtension(url) + "." + WebUtils.getFileExtension(url);
             // download
-            response.setHeader("content-disposition", "attachment;fileName=" + downLoadImgFileName);
+            response.setHeader("content-disposition", "attachment;fileName=" + SecurityUtil.stripCRLF(downLoadImgFileName));
 
             SecurityUtil.startSSRFHook(); // also checks the ip of redirected urls
             URL u = new URL(url);
