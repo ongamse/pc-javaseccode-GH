@@ -296,6 +296,49 @@ public class SecurityUtil {
         return CRLF_PATTERN.matcher(value).replaceAll("");
     }
 
+    /**
+     * Validate a user supplied redirect destination (prevents open redirect).
+     * Allowed destinations are:
+     * <ul>
+     *   <li>a same-origin absolute path such as <code>/a/b?c=d</code> (not <code>//host</code>);</li>
+     *   <li>an absolute http/https URL without user info whose host passes {@link #checkURL(String)}.</li>
+     * </ul>
+     * Parsing uses {@link java.net.URI}, which rejects backslashes, spaces and other characters
+     * that browsers may interpret differently from the server.
+     *
+     * @param url user supplied destination
+     * @return the original url if it is a safe redirect destination, otherwise null
+     */
+    public static String safeRedirectUrl(String url) {
+        if (url == null || url.isEmpty() || url.indexOf('\\') != -1 || CRLF_PATTERN.matcher(url).find()) {
+            return null;
+        }
+
+        URI uri;
+        try {
+            uri = new URI(url);
+        } catch (URISyntaxException e) {
+            return null;
+        }
+
+        if (uri.getScheme() == null) {
+            // Relative reference: only a single-slash absolute path without authority.
+            if (url.startsWith("/") && !url.startsWith("//") && uri.getRawAuthority() == null) {
+                return url;
+            }
+            return null;
+        }
+
+        String scheme = uri.getScheme().toLowerCase();
+        if (!"http".equals(scheme) && !"https".equals(scheme)) {
+            return null;
+        }
+        if (uri.getRawUserInfo() != null || uri.getHost() == null) {
+            return null;
+        }
+        return checkURL(url);
+    }
+
     public static void main(String[] args) {
     }
 

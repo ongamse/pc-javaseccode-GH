@@ -112,7 +112,11 @@ public class URLWhiteList {
         // endsWith .
         for (String domain : domainwhitelist) {
             if (host.endsWith("." + domain)) {
-                res.sendRedirect(url);
+                // Also reject userinfo / non-http schemes / blocked domains before redirecting.
+                String safeUrl = SecurityUtil.safeRedirectUrl(url);
+                if (safeUrl != null) {
+                    res.sendRedirect(safeUrl);
+                }
                 return;
             }
         }
