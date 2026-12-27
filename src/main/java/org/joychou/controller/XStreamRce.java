@@ -40,6 +40,9 @@ public class XStreamRce {
                 return dbf;
             }
         });
+        // XStream security framework: deny everything by default, then allow only the expected type.
+        XStream.setupDefaultSecurity(xstream);
+        xstream.allowTypes(new Class[]{User.class});
         xstream.fromXML(xml);
         return "xstream";
     }
