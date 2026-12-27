@@ -21,6 +21,7 @@ import java.util.regex.Pattern;
 public class SecurityUtil {
 
     private static final Pattern FILTER_PATTERN = Pattern.compile("^[a-zA-Z0-9_/\\.-]+$");
+    private static final Pattern CRLF_PATTERN = Pattern.compile("[\\r\\n\\u0000]");
     private static final Set<String> ALLOWED_COMMANDS = new HashSet<>(
             Arrays.asList("whoami", "id", "date", "hostname", "uname", "pwd", "ls", "uptime"));
     private static Logger logger = LoggerFactory.getLogger(SecurityUtil.class);
@@ -279,6 +280,20 @@ public class SecurityUtil {
         }
 
         return sb.toString();
+    }
+
+    /**
+     * Make a value safe to use as an HTTP response header value by removing
+     * CR, LF and NUL characters (prevents CRLF / response splitting).
+     *
+     * @param value header value, may be null
+     * @return value without CR/LF/NUL, or null if value is null
+     */
+    public static String headerSafe(String value) {
+        if (value == null) {
+            return null;
+        }
+        return CRLF_PATTERN.matcher(value).replaceAll("");
     }
 
     public static void main(String[] args) {
