@@ -11,6 +11,8 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 
 @RestController
@@ -40,13 +42,44 @@ public class PathTraversal {
         logger.info("Working directory: " + System.getProperty("user.dir"));
         logger.info("File path: " + imgFile);
 
-        File f = new File(imgFile);
+        Path safePath = resolveInBaseDir(imgFile);
+        if (safePath == null) {
+            return "Bad boy. Illegal file path.";
+        }
+        File f = safePath.toFile();
         if (f.exists() && !f.isDirectory()) {
-            byte[] data = Files.readAllBytes(Paths.get(imgFile));
+            byte[] data = Files.readAllBytes(safePath);
             return new String(Base64.encodeBase64(data));
         } else {
             return "File doesn't exist or is not a file.";
         }
+    }
+
+    /**
+     * Resolve the user supplied path against the working directory and make sure the
+     * real (symlink-resolved) path stays inside it.
+     *
+     * @return the contained real path, or null if the path escapes the base directory
+     */
+    private static Path resolveInBaseDir(String userPath) throws IOException {
+        if (userPath == null || userPath.indexOf('\0') >= 0) {
+            return null;
+        }
+        Path baseDir = Paths.get(System.getProperty("user.dir")).toRealPath();
+        Path resolved;
+        try {
+            resolved = baseDir.resolve(userPath).normalize();
+            if (!resolved.startsWith(baseDir)) {
+                return null;
+            }
+            if (!Files.exists(resolved)) {
+                return resolved;
+            }
+            resolved = resolved.toRealPath();
+        } catch (InvalidPathException e) {
+            return null;
+        }
+        return resolved.startsWith(baseDir) ? resolved : null;
     }
 
     public static void main(String[] argv) throws IOException {
