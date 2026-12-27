@@ -15,6 +15,15 @@ public class Server implements Hello {
     public static void main(String args[]) {
 
         try {
+            // Restrict what the registry may deserialize (JEP 290, JDK 8u121+): only the
+            // classes needed to bind the Hello stub are accepted, everything else is rejected.
+            if (System.getProperty("sun.rmi.registry.registryFilter") == null) {
+                System.setProperty("sun.rmi.registry.registryFilter",
+                        "java.lang.String;java.lang.Number;java.lang.reflect.Proxy;"
+                                + "java.rmi.*;java.rmi.server.*;java.rmi.activation.*;"
+                                + "sun.rmi.server.*;sun.rmi.transport.*;"
+                                + "org.joychou.RMI.Hello;!*");
+            }
             Server obj = new Server();
             Hello stub = (Hello) UnicastRemoteObject.exportObject(obj, 0);
             LocateRegistry.createRegistry(1099);

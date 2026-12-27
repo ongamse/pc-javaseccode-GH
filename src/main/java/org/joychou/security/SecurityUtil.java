@@ -12,12 +12,18 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URLDecoder;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 
 public class SecurityUtil {
 
     private static final Pattern FILTER_PATTERN = Pattern.compile("^[a-zA-Z0-9_/\\.-]+$");
+    private static final Pattern CRLF_PATTERN = Pattern.compile("[\\r\\n\\u0000]");
+    private static final Set<String> ALLOWED_COMMANDS = new HashSet<>(
+            Arrays.asList("whoami", "id", "date", "hostname", "uname", "pwd", "ls", "uptime"));
     private static Logger logger = LoggerFactory.getLogger(SecurityUtil.class);
 
 
@@ -41,7 +47,9 @@ public class SecurityUtil {
     public static String gethost(String url) {
         try {
             URI uri = new URI(url);
-            return uri.getHost().toLowerCase();
+            String host = uri.getHost();
+            // URIs without a server-based host (e.g. "http:///x") yield no host; treat as invalid
+            return host == null ? "" : host.toLowerCase();
         } catch (URISyntaxException e) {
             return "";
         }
@@ -209,6 +217,31 @@ public class SecurityUtil {
 
 
     /**
+     * Split a user supplied command line into an argv array without involving a shell.
+     * The executable must be a bare name from a fixed allowlist and every argument must
+     * match FILTER_PATTERN and must not look like a shell/option injection.
+     *
+     * @param cmd user supplied command line
+     * @return argv for ProcessBuilder, or null if the command is not allowed
+     */
+    public static String[] cmdArgv(String cmd) {
+        if (cmd == null || cmd.trim().isEmpty()) {
+            return null;
+        }
+        String[] argv = cmd.trim().split("\\s+");
+        if (!ALLOWED_COMMANDS.contains(argv[0])) {
+            return null;
+        }
+        for (int i = 1; i < argv.length; i++) {
+            if (!FILTER_PATTERN.matcher(argv[i]).matches()) {
+                return null;
+            }
+        }
+        return argv;
+    }
+
+
+    /**
      * 过滤mybatis中order by不能用#的情况。
      * 严格限制用户输入只能包含<code>a-zA-Z0-9_-.</code>字符。
      *
@@ -247,6 +280,63 @@ public class SecurityUtil {
         }
 
         return sb.toString();
+    }
+
+    /**
+     * Make a value safe to use as an HTTP response header value by removing
+     * CR, LF and NUL characters (prevents CRLF / response splitting).
+     *
+     * @param value header value, may be null
+     * @return value without CR/LF/NUL, or null if value is null
+     */
+    public static String headerSafe(String value) {
+        if (value == null) {
+            return null;
+        }
+        return CRLF_PATTERN.matcher(value).replaceAll("");
+    }
+
+    /**
+     * Validate a user supplied redirect destination (prevents open redirect).
+     * Allowed destinations are:
+     * <ul>
+     *   <li>a same-origin absolute path such as <code>/a/b?c=d</code> (not <code>//host</code>);</li>
+     *   <li>an absolute http/https URL without user info whose host passes {@link #checkURL(String)}.</li>
+     * </ul>
+     * Parsing uses {@link java.net.URI}, which rejects backslashes, spaces and other characters
+     * that browsers may interpret differently from the server.
+     *
+     * @param url user supplied destination
+     * @return the original url if it is a safe redirect destination, otherwise null
+     */
+    public static String safeRedirectUrl(String url) {
+        if (url == null || url.isEmpty() || url.indexOf('\\') != -1 || CRLF_PATTERN.matcher(url).find()) {
+            return null;
+        }
+
+        URI uri;
+        try {
+            uri = new URI(url);
+        } catch (URISyntaxException e) {
+            return null;
+        }
+
+        if (uri.getScheme() == null) {
+            // Relative reference: only a single-slash absolute path without authority.
+            if (url.startsWith("/") && !url.startsWith("//") && uri.getRawAuthority() == null) {
+                return url;
+            }
+            return null;
+        }
+
+        String scheme = uri.getScheme().toLowerCase();
+        if (!"http".equals(scheme) && !"https".equals(scheme)) {
+            return null;
+        }
+        if (uri.getRawUserInfo() != null || uri.getHost() == null) {
+            return null;
+        }
+        return checkURL(url);
     }
 
     public static void main(String[] args) {
