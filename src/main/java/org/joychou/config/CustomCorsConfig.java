@@ -22,8 +22,10 @@ public class CustomCorsConfig extends WebMvcRegistrationsAdapter {
             public void addCorsMappings(CorsRegistry registry) {
                 // 为了支持一级域名，重写了checkOrigin
                 //String[] allowOrigins = {"joychou.org", "http://test.joychou.me"};
+                // 不使用默认的通配符origin(与allowCredentials组合会反射任意origin)，
+                // 空列表表示仅由CustomCorsProcessor按safe-domain白名单校验origin。
                 registry.addMapping("/cors/sec/webMvcConfigurer") // /**表示所有路由path
-                        //.allowedOrigins(allowOrigins)
+                        .allowedOrigins(new String[0])
                         .allowedMethods("GET", "POST")
                         .allowCredentials(true);
             }

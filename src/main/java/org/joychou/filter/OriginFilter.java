@@ -46,9 +46,13 @@ public class OriginFilter implements Filter {
             return;
         }
 
-        response.setHeader("Access-Control-Allow-Origin", WebUtils.sanitizeHeaderValue(origin));
-        response.setHeader("Access-Control-Allow-Credentials", "true");
-        response.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTION");
+        if (origin != null) {
+            // Origin already validated against the safe-domain allowlist above; no Origin means same-domain request.
+            response.setHeader("Access-Control-Allow-Origin", WebUtils.sanitizeHeaderValue(SecurityUtil.checkURL(origin)));
+            response.setHeader("Access-Control-Allow-Credentials", "true");
+            response.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTION");
+            response.addHeader("Vary", "Origin");
+        }
 
         filterChain.doFilter(req, res);
     }
