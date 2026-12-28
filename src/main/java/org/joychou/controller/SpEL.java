@@ -13,6 +13,7 @@ import org.springframework.expression.spel.support.StandardEvaluationContext;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.util.HtmlUtils;
 
 import java.util.ArrayList;
 
@@ -37,7 +38,7 @@ public class SpEL {
         // SimpleEvaluationContext is unavailable in the Spring version used here (4.3.6),
         // so use a context with type lookup, method/constructor calls, property access
         // and bean references disabled. Only literals and operators can be evaluated.
-        return parser.parseExpression(expression).getValue(restrictedContext()).toString();
+        return HtmlUtils.htmlEscape(parser.parseExpression(expression).getValue(restrictedContext()).toString());
     }
 
     private static StandardEvaluationContext restrictedContext() {
