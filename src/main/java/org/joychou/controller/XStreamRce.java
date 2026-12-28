@@ -1,6 +1,9 @@
 package org.joychou.controller;
 
 import com.thoughtworks.xstream.XStream;
+import com.thoughtworks.xstream.security.NoTypePermission;
+import com.thoughtworks.xstream.security.NullPermission;
+import com.thoughtworks.xstream.security.PrimitiveTypePermission;
 import com.thoughtworks.xstream.io.xml.DomDriver;
 import com.thoughtworks.xstream.io.xml.DomReader;
 import org.joychou.dao.User;
@@ -37,7 +40,12 @@ public class XStreamRce {
         dbf.setXIncludeAware(false);
         Document document = dbf.newDocumentBuilder().parse(new InputSource(new StringReader(xml)));
 
+        // Type allowlist: deny everything, then permit only the expected type(s).
         XStream xstream = new XStream(new DomDriver());
+        xstream.addPermission(NoTypePermission.NONE);
+        xstream.addPermission(NullPermission.NULL);
+        xstream.addPermission(PrimitiveTypePermission.PRIMITIVES);
+        xstream.allowTypes(new Class[]{User.class, String.class});
         xstream.unmarshal(new DomReader(document));
         return "xstream";
     }
