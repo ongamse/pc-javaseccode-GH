@@ -1,6 +1,7 @@
 package org.joychou.security.ssrf;
 
 import java.net.HttpURLConnection;
+import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.URL;
@@ -49,6 +50,81 @@ public class SSRFChecker {
     }
 
     /**
+     * Check that a user supplied URL may be requested: the scheme must be http/https,
+     * no user-info is allowed, the host must be a canonical name/IP and every address
+     * the host resolves to (checked after DNS resolution) must not be an internal,
+     * loopback, link-local (cloud metadata) or otherwise blocked address.
+     * Callers should additionally not follow redirects blindly.
+     *
+     * @param url the url to check
+     * @return true if the url is safe to request, false otherwise
+     */
+    public static boolean isSafeUrl(String url) {
+        if (null == url) {
+            return false;
+        }
+        try {
+            URI uri = new URI(url);
+            String scheme = uri.getScheme();
+            if (scheme == null || !("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))) {
+                return false;
+            }
+            if (uri.getRawUserInfo() != null) {
+                return false;
+            }
+            String host = uri.getHost();
+            if (host == null || host.isEmpty()) {
+                return false;
+            }
+            // Reject non canonical ipv4 notations (octal, decimal, short forms).
+            if (isNumberOrDot(host) && !isCanonicalIPv4(host)) {
+                return false;
+            }
+            for (InetAddress addr : InetAddress.getAllByName(host)) {
+                if (isBlockedAddress(addr)) {
+                    logger.error("[-] SSRF check failed. Blocked address for host: " + host);
+                    return false;
+                }
+            }
+            return true;
+        } catch (Exception e) {
+            logger.error("isSafeUrl exception " + e.getMessage());
+            return false;
+        }
+    }
+
+
+    private static boolean isCanonicalIPv4(String host) {
+        String[] parts = host.split("\\.", -1);
+        if (parts.length != 4) {
+            return false;
+        }
+        for (String part : parts) {
+            if (!isNumber(part) || part.length() > 3 || (part.length() > 1 && part.startsWith("0"))) {
+                return false;
+            }
+            if (Integer.parseInt(part) > 255) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+
+    private static boolean isBlockedAddress(InetAddress addr) {
+        if (addr.isAnyLocalAddress() || addr.isLoopbackAddress() || addr.isLinkLocalAddress()
+                || addr.isSiteLocalAddress() || addr.isMulticastAddress()) {
+            return true;
+        }
+        if (addr instanceof Inet6Address) {
+            // unique local addresses fc00::/7
+            return (addr.getAddress()[0] & 0xfe) == 0xfc;
+        }
+        return isInternalIp(addr.getHostAddress());
+    }
+
+
+    /**
      * 解析url的ip，判断ip是否是内网ip，所以TTL设置为0的情况不适用。
      * url只允许https或者http，并且设置默认连接超时时间。
      * 该修复方案会主动请求重定向后的链接。
@@ -66,7 +142,7 @@ public class SSRFChecker {
         try {
             do {
                 // 判断当前请求的URL是否是内网ip
-                if (isInternalIpByUrl(finalUrl)) {
+                if (!isSafeUrl(finalUrl)) {
                     logger.error("[-] SSRF check failed. Dangerous url: " + finalUrl);
                     return false;  // 内网ip直接return，非内网ip继续判断是否有重定向
                 }
@@ -289,12 +365,12 @@ public class SSRFChecker {
      */
     private static String url2host(String url) {
         try {
-            // use URI instead of URL
-            URI u = new URI(url);
-            if (SecurityUtil.isHttp(url)) {
-                return u.getHost();
+            // only parse http(s) urls; use URI instead of URL
+            if (!SecurityUtil.isHttp(url)) {
+                return "";
             }
-            return "";
+            String host = new URI(url).getHost();
+            return host == null ? "" : host;
         } catch (Exception e) {
             return "";
         }

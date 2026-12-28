@@ -3,9 +3,9 @@ package org.joychou.util;
 import javax.servlet.http.Cookie;
 import javax.servlet.http.HttpServletRequest;
 import java.io.*;
+import java.util.regex.Pattern;
 
 import com.google.common.base.Preconditions;
-import org.springframework.web.util.HtmlUtils;
 
 public class WebUtils {
 
@@ -27,8 +27,33 @@ public class WebUtils {
     }
 
 
+    // JavaScript identifier (optionally dotted, e.g. "ns.cb"); nothing that could break out of a call expression.
+    private static final Pattern JSONP_CALLBACK_PATTERN = Pattern.compile("^[A-Za-z_$][A-Za-z0-9_$.]{0,127}$");
+
+    public static boolean isValidJsonpCallback(String callback) {
+        return callback != null && JSONP_CALLBACK_PATTERN.matcher(callback).matches();
+    }
+
     public static String json2Jsonp(String callback, String jsonStr) {
-        return HtmlUtils.htmlEscape(callback) + "(" + jsonStr + ")";
+        if (!isValidJsonpCallback(callback)) {
+            return "error";
+        }
+        return callback + "(" + jsonStr + ")";
+    }
+
+
+    /**
+     * Remove CR, LF and other control characters (except horizontal tab) so that a value
+     * cannot terminate the current HTTP header line or inject new headers (CWE-113).
+     *
+     * @param value untrusted value that will be written into an HTTP header; may be null
+     * @return the value without control characters, or null if value is null
+     */
+    public static String sanitizeHeaderValue(String value) {
+        if (value == null) {
+            return null;
+        }
+        return value.replaceAll("[\\x00-\\x08\\x0A-\\x1F\\x7F]", "");
     }
 
 
