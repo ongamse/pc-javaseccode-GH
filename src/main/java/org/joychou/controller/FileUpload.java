@@ -59,12 +59,16 @@ public class FileUpload {
         try {
             // Get the file and save it somewhere
             byte[] bytes = file.getBytes();
-            Path path = Paths.get(UPLOADED_FOLDER + file.getOriginalFilename());
+            String safeName = safeFileName(file.getOriginalFilename());
+            Path path = confineToUploadDir(UPLOADED_FOLDER + safeName);
             Files.write(path, bytes);
 
             redirectAttributes.addFlashAttribute("message",
-                    "You successfully uploaded '" + UPLOADED_FOLDER + file.getOriginalFilename() + "'");
+                    "You successfully uploaded '" + UPLOADED_FOLDER + safeName + "'");
 
+        } catch (IllegalArgumentException e) {
+            redirectAttributes.addFlashAttribute("message", "upload failed");
+            logger.error(e.toString());
         } catch (IOException e) {
             redirectAttributes.addFlashAttribute("message", "upload failed");
             logger.error(e.toString());
@@ -86,7 +90,13 @@ public class FileUpload {
             return "Please select a file to upload";
         }
 
-        String fileName = multifile.getOriginalFilename();
+        String fileName;
+        try {
+            fileName = safeFileName(multifile.getOriginalFilename());
+        } catch (IllegalArgumentException e) {
+            logger.error(e.toString());
+            return "Upload failed. Illeagl picture.";
+        }
         String Suffix = fileName.substring(fileName.lastIndexOf(".")); // 获取文件后缀名
         String mimeType = multifile.getContentType(); // 获取MIME类型
         String filePath = UPLOADED_FOLDER + fileName;
@@ -141,9 +151,9 @@ public class FileUpload {
         try {
             // Get the file and save it somewhere
             byte[] bytes = multifile.getBytes();
-            Path path = Paths.get(UPLOADED_FOLDER + multifile.getOriginalFilename());
+            Path path = confineToUploadDir(filePath);
             Files.write(path, bytes);
-        } catch (IOException e) {
+        } catch (IOException | IllegalArgumentException e) {
             logger.error(e.toString());
             deleteFile(filePath);
             return "Upload failed";
@@ -155,7 +165,13 @@ public class FileUpload {
     }
 
     private void deleteFile(String filePath) {
-        File delFile = new File(filePath);
+        File delFile;
+        try {
+            delFile = confineToUploadDir(filePath).toFile();
+        } catch (IllegalArgumentException e) {
+            logger.error("[-] Illegal file path, refuse to delete: " + e.getMessage());
+            return;
+        }
         if(delFile.isFile() && delFile.exists()) {
             if (delFile.delete()) {
                 logger.info("[+] " + filePath + " delete successfully!");
@@ -172,12 +188,13 @@ public class FileUpload {
      * https://stackoverflow.com/questions/24339990/how-to-convert-a-multipart-file-to-file
      */
     private File convert(MultipartFile multiFile) throws Exception {
-        String fileName = multiFile.getOriginalFilename();
-        String suffix = fileName.substring(fileName.lastIndexOf("."));
+        String fileName = safeFileName(multiFile.getOriginalFilename());
+        // keep only harmless characters in the suffix
+        String suffix = fileName.substring(fileName.lastIndexOf(".")).replaceAll("[^A-Za-z0-9.]", "");
         UUID uuid = Generators.timeBasedGenerator().generate();
         randomFilePath = UPLOADED_FOLDER + uuid + suffix;
         // 随机生成一个同后缀名的文件
-        File convFile = new File(randomFilePath);
+        File convFile = confineToUploadDir(randomFilePath).toFile();
         boolean ret = convFile.createNewFile();
         if (!ret) {
             return null;
@@ -192,7 +209,39 @@ public class FileUpload {
      * Check if the file is a picture.
      */
     private static boolean isImage(File file) throws IOException {
-        BufferedImage bi = ImageIO.read(file);
+        // only read files that live inside the upload directory
+        BufferedImage bi = ImageIO.read(confineToUploadDir(file.getPath()).toFile());
         return bi != null;
+    }
+
+    /**
+     * Strip any directory component from a client supplied file name.
+     *
+     * @throws IllegalArgumentException if no usable file name remains
+     */
+    private static String safeFileName(String originalName) {
+        if (originalName == null || originalName.indexOf('\0') != -1) {
+            throw new IllegalArgumentException("Illegal file name");
+        }
+        int idx = Math.max(originalName.lastIndexOf('/'), originalName.lastIndexOf('\\'));
+        String name = originalName.substring(idx + 1);
+        if (name.isEmpty() || name.equals(".") || name.equals("..")) {
+            throw new IllegalArgumentException("Illegal file name");
+        }
+        return name;
+    }
+
+    /**
+     * Normalize the path and make sure it stays inside the upload folder.
+     *
+     * @throws IllegalArgumentException if the path escapes the upload folder
+     */
+    private static Path confineToUploadDir(String path) {
+        Path base = Paths.get(UPLOADED_FOLDER).toAbsolutePath().normalize();
+        Path resolved = Paths.get(path).toAbsolutePath().normalize();
+        if (!resolved.startsWith(base) || resolved.equals(base)) {
+            throw new IllegalArgumentException("Path is outside of upload folder");
+        }
+        return resolved;
     }
 }
