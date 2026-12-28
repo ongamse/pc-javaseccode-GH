@@ -124,7 +124,8 @@ public class SSRF {
         try {
             String downLoadImgFileName = WebUtils.getNameWithoutExtension(url) + "." + WebUtils.getFileExtension(url);
             // download
-            response.setHeader("content-disposition", "attachment;fileName=" + downLoadImgFileName);
+            response.setHeader("content-disposition",
+                    WebUtils.sanitizeHeaderValue("attachment;fileName=" + downLoadImgFileName));
 
             // http(s) only, host must resolve to public addresses, no automatic redirects
             if (!SSRFChecker.isSafeUrl(url)) {

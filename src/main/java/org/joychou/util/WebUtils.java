@@ -42,6 +42,21 @@ public class WebUtils {
     }
 
 
+    /**
+     * Remove CR, LF and other control characters (except horizontal tab) so that a value
+     * cannot terminate the current HTTP header line or inject new headers (CWE-113).
+     *
+     * @param value untrusted value that will be written into an HTTP header; may be null
+     * @return the value without control characters, or null if value is null
+     */
+    public static String sanitizeHeaderValue(String value) {
+        if (value == null) {
+            return null;
+        }
+        return value.replaceAll("[\\x00-\\x08\\x0A-\\x1F\\x7F]", "");
+    }
+
+
     public static String getFileExtension(String fullName) {
         Preconditions.checkNotNull(fullName);
         String fileName = (new File(fullName)).getName();
