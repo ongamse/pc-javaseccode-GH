@@ -105,14 +105,21 @@ public class URLWhiteList {
             return;
         }
 
-        URL u = new URL(url);
+        // Strict java.net.URI based safe-domain check; rejects malformed urls (e.g. backslash tricks).
+        String safeUrl = SecurityUtil.checkURL(url);
+        if (safeUrl == null) {
+            return;
+        }
+
+        URL u = new URL(safeUrl);
         String host = u.getHost();
         logger.info("host:  " + host);
 
         // endsWith .
         for (String domain : domainwhitelist) {
             if (host.endsWith("." + domain)) {
-                res.sendRedirect(url);
+                res.sendRedirect(safeUrl);
+                return;
             }
         }
 
