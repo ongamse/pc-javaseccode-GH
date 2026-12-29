@@ -279,6 +279,19 @@ public class SecurityUtil {
         return sb.toString();
     }
 
+    /**
+     * Remove CR and LF characters so untrusted data cannot split an HTTP response header (CWE-113).
+     *
+     * @param str untrusted header value, may be null
+     * @return the value without CR/LF, or null when the input is null
+     */
+    public static String cleanCRLF(String str) {
+        if (str == null) {
+            return null;
+        }
+        return str.replace("\r", "").replace("\n", "");
+    }
+
     public static void main(String[] args) {
     }
 
