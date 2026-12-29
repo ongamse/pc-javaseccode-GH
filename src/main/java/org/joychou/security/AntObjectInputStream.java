@@ -4,6 +4,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.*;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
 
 /**
  * RASP：Hook java/io/ObjectInputStream类的resolveClass方法
@@ -15,12 +18,20 @@ public class AntObjectInputStream extends ObjectInputStream {
 
     protected final Logger logger= LoggerFactory.getLogger(AntObjectInputStream.class);
 
+    private static final Set<String> ALLOWED_CLASSES = new HashSet<String>(Arrays.asList(
+            "org.joychou.security.AntObjectInputStream$MyObject",
+            "java.lang.String",
+            "java.lang.Number",
+            "java.lang.Integer",
+            "java.lang.Long",
+            "java.lang.Boolean"));
+
     public AntObjectInputStream(InputStream inputStream) throws IOException {
         super(inputStream);
     }
 
     /**
-     * 只允许反序列化SerialObject class
+     * 只允许反序列化SerialObject class (allowlist of classes, everything else is rejected)
      *
      * 在应用上使用黑白名单校验方案比较局限，因为只有使用自己定义的AntObjectInputStream类，进行反序列化才能进行校验。
      * 类似fastjson通用类的反序列化就不能校验。
@@ -36,14 +47,18 @@ public class AntObjectInputStream extends ObjectInputStream {
         // Deserialize class name: org.joychou.security.AntObjectInputStream$MyObject
         logger.info("Deserialize class name: " + className);
 
-        String[] denyClasses = {"java.net.InetAddress",
-                                "org.apache.commons.collections.Transformer",
-                                "org.apache.commons.collections.functors"};
+        // Strip array markers ("[Ljava.lang.String;" / "[B") before checking the element type.
+        String checked = className;
+        while (checked.startsWith("[")) {
+            checked = checked.substring(1);
+        }
+        if (checked.startsWith("L") && checked.endsWith(";")) {
+            checked = checked.substring(1, checked.length() - 1);
+        }
 
-        for (String denyClass : denyClasses) {
-            if (className.startsWith(denyClass)) {
-                throw new InvalidClassException("Unauthorized deserialization attempt", className);
-            }
+        // Allowlist: only these classes may be deserialized (primitive array codes are 1 char).
+        if (checked.length() > 1 && !ALLOWED_CLASSES.contains(checked)) {
+            throw new InvalidClassException("Unauthorized deserialization attempt", className);
         }
 
         return super.resolveClass(desc);

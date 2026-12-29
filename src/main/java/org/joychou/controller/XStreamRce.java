@@ -29,6 +29,9 @@ public class XStreamRce {
     public String parseXml(HttpServletRequest request) throws Exception {
         String xml = WebUtils.getRequestBody(request);
         XStream xstream = new XStream(new DomDriver());
+        // Security framework: deny everything except an explicit allowlist of types.
+        XStream.setupDefaultSecurity(xstream);
+        xstream.allowTypes(new Class[]{User.class});
         // Parse with a DocumentBuilder that rejects DOCTYPE / external entities (XXE),
         // then hand the DOM to XStream.
         DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
