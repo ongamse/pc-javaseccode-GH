@@ -27,6 +27,15 @@ public class WebUtils {
     }
 
 
+    /**
+     * HTML-escape untrusted text before it is written into an HTTP response body.
+     * Null-safe: returns null for null input.
+     */
+    public static String htmlEscape(String untrusted) {
+        return untrusted == null ? null : HtmlUtils.htmlEscape(untrusted);
+    }
+
+
     public static String json2Jsonp(String callback, String jsonStr) {
         return HtmlUtils.htmlEscape(callback) + "(" + jsonStr + ")";
     }
