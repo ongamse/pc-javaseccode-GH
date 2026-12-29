@@ -308,10 +308,24 @@ public class SSRF {
     @GetMapping("/dnsrebind/vuln")
     public String DnsRebind(String url) {
         java.security.Security.setProperty("networkaddress.cache.negative.ttl" , "0");
-        if (!SecurityUtil.checkSSRFWithoutRedirect(url)) {
+        if (!SecurityUtil.isHttp(url) || !SecurityUtil.checkSSRFWithoutRedirect(url)) {
             return "Dangerous url";
         }
-        return HttpUtil.get(url);
+        // The pre-check above resolves the host once; the request resolves it again, so a rebinding
+        // DNS server can return a public IP first and an internal IP second. The socket hook checks
+        // the IP that is actually connected to, which closes that gap.
+        try {
+            SecurityUtil.startSSRFHook();
+            return WebUtils.htmlEscape(HttpUtil.get(url));
+        } catch (SSRFException | IOException e) {
+            return WebUtils.htmlEscape(e.getMessage());
+        } catch (RuntimeException e) {
+            // hutool wraps connection failures (including the hook's SSRF exception) in runtime exceptions
+            logger.error(e.toString());
+            return "Dangerous url";
+        } finally {
+            SecurityUtil.stopSSRFHook();
+        }
     }
 
 
