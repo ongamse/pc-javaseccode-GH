@@ -101,9 +101,12 @@ public class URLWhiteList {
 
         logger.info("url:  " + url);
 
-        if (!SecurityUtil.isHttp(url)) {
+        // Reject anything outside the project-wide safe-domain allowlist (http/https only, no backslash host tricks).
+        String safeUrl = SecurityUtil.checkURL(url);
+        if (safeUrl == null) {
             return;
         }
+        url = SecurityUtil.cleanCRLF(safeUrl);
 
         URL u = new URL(url);
         String host = u.getHost();
