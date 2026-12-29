@@ -14,9 +14,14 @@ import java.io.StringWriter;
 @RequestMapping("/ssti")
 public class SSTI {
 
+    // Constant template source; request data must only flow in through the context.
+    private static final String FIXED_TEMPLATE =
+            "author: $author, address: $address, phone: $phone, input: $userTemplate";
+
     /**
      * SSTI of Java velocity. The latest Velocity version still has this problem.
-     * Fix method: Avoid to use Velocity.evaluate method.
+     * Fix method: Never pass user input as the template source to Velocity.evaluate;
+     * pass it as a context variable and evaluate a constant template instead.
      * <p>
      * http://localhost:8080/ssti/velocity?template=%23set($e=%22e%22);$e.getClass().forName(%22java.lang.Runtime%22).getMethod(%22getRuntime%22,null).invoke(null,null).exec(%22open%20-a%20Calculator%22)
      * Open a calculator in MacOS.
@@ -33,7 +38,10 @@ public class SSTI {
         context.put("address", "217 E Broadway");
         context.put("phone", "555-1337");
 
+        // User input is bound as template data only, never used as template source.
+        context.put("userTemplate", template);
+
         StringWriter swOut = new StringWriter();
-        Velocity.evaluate(context, swOut, "test", template);
+        Velocity.evaluate(context, swOut, "test", FIXED_TEMPLATE);
     }
 }
