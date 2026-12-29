@@ -7,10 +7,14 @@ import org.joychou.security.SecurityUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
+import javax.servlet.http.HttpServletRequest;
+import java.security.Principal;
 import java.sql.*;
+import java.util.ArrayList;
 import java.util.List;
 
 
@@ -61,10 +65,11 @@ public class SQLI {
                 System.out.println("Connect to database successfully.");
 
             // sqli vuln code
-            Statement statement = con.createStatement();
-            String sql = "select * from users where username = '" + username + "'";
+            String sql = "select * from users where username = ?";
+            PreparedStatement statement = con.prepareStatement(sql);
+            statement.setString(1, username);
             logger.info(sql);
-            ResultSet rs = statement.executeQuery(sql);
+            ResultSet rs = statement.executeQuery();
 
             while (rs.next()) {
                 String res_name = rs.getString("username");
@@ -92,8 +97,9 @@ public class SQLI {
      * <a href="http://localhost:8080/sqli/jdbc/sec?username=joychou">http://localhost:8080/sqli/jdbc/sec?username=joychou</a>
      */
     @RequestMapping("/jdbc/sec")
-    public String jdbc_sqli_sec(@RequestParam("username") String username) {
+    public String jdbc_sqli_sec(@RequestParam("username") String username, HttpServletRequest request) {
 
+        requireAccessibleUsername(request, username);
         StringBuilder result = new StringBuilder();
         try {
             Class.forName(driver);
@@ -146,8 +152,9 @@ public class SQLI {
             if (!con.isClosed())
                 System.out.println("Connecting to Database successfully.");
 
-            String sql = "select * from users where username = '" + username + "'";
+            String sql = "select * from users where username = ?";
             PreparedStatement st = con.prepareStatement(sql);
+            st.setString(1, username);
 
             logger.info(st.toString());
             ResultSet rs = st.executeQuery();
@@ -179,7 +186,8 @@ public class SQLI {
      * <p>select * from users where username = 'joychou' or '1'='1' </p>
      */
     @GetMapping("/mybatis/vuln01")
-    public List<User> mybatisVuln01(@RequestParam("username") String username) {
+    public List<User> mybatisVuln01(@RequestParam("username") String username, HttpServletRequest request) {
+        requireAccessibleUsername(request, username);
         return userMapper.findByUserNameVuln01(username);
     }
 
@@ -189,8 +197,9 @@ public class SQLI {
      * <p>select * from users where username like '%joychou' or '1'='1%' </p>
      */
     @GetMapping("/mybatis/vuln02")
-    public List<User> mybatisVuln02(@RequestParam("username") String username) {
-        return userMapper.findByUserNameVuln02(username);
+    public List<User> mybatisVuln02(@RequestParam("username") String username, HttpServletRequest request) {
+        requireAccessibleUsername(request, username);
+        return ownedRecordsOnly(request, userMapper.findByUserNameVuln02(username));
     }
 
     /**
@@ -200,7 +209,64 @@ public class SQLI {
      */
     @GetMapping("/mybatis/orderby/vuln03")
     public List<User> mybatisVuln03(@RequestParam("sort") String sort) {
-        return userMapper.findByUserNameVuln03(sort);
+        return userMapper.findByUserNameVuln03(toSortColumn(sort));
+    }
+
+    /**
+     * Authorization for lookups keyed by a client-supplied username: the caller must be
+     * authenticated and may only reference their own username, unless they have the ADMIN role.
+     * Fails closed with {@link AccessDeniedException} (rendered as 403 by Spring Security).
+     */
+    private static void requireAccessibleUsername(HttpServletRequest request, String username) {
+        Principal principal = request.getUserPrincipal();
+        if (principal == null) {
+            throw new AccessDeniedException("Authentication required");
+        }
+        if (request.isUserInRole("ADMIN")) {
+            return;
+        }
+        if (username == null || !principal.getName().equals(username)) {
+            throw new AccessDeniedException("Access to another user's record is not allowed");
+        }
+    }
+
+    /**
+     * Pattern (LIKE) lookups can match other users' rows, so non-admin callers only
+     * receive records that belong to them.
+     */
+    private static List<User> ownedRecordsOnly(HttpServletRequest request, List<User> users) {
+        if (users == null || request.isUserInRole("ADMIN")) {
+            return users;
+        }
+        Principal principal = request.getUserPrincipal();
+        List<User> owned = new ArrayList<>();
+        for (User u : users) {
+            if (principal != null && principal.getName().equals(u.getUsername())) {
+                owned.add(u);
+            }
+        }
+        return owned;
+    }
+
+    /**
+     * Allowlist of sortable columns. ORDER BY cannot use bound parameters, so only
+     * these constant column names are ever passed to the mapper's ${order}.
+     * Returns null (no ordering) for anything not in the allowlist.
+     */
+    private static String toSortColumn(String sort) {
+        if (sort == null) {
+            return null;
+        }
+        switch (sort) {
+            case "id":
+                return "id";
+            case "username":
+                return "username";
+            case "password":
+                return "password";
+            default:
+                return null;
+        }
     }
 
 
@@ -239,7 +305,7 @@ public class SQLI {
      */
     @GetMapping("/mybatis/orderby/sec04")
     public List<User> mybatisOrderBySec04(@RequestParam("sort") String sort) {
-        return userMapper.findByUserNameVuln03(SecurityUtil.sqlFilter(sort));
+        return userMapper.findByUserNameVuln03(toSortColumn(SecurityUtil.sqlFilter(sort)));
     }
 
 }

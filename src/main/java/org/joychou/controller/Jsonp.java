@@ -131,11 +131,11 @@ public class Jsonp {
 
         String callback = request.getParameter("fastjsonpCallback");
         if (StringUtils.isNotBlank(callback)) {
-            JSONPObject jsonpObj = new JSONPObject(callback);
+            JSONPObject jsonpObj = new JSONPObject(WebUtils.htmlEscape(callback));
             jsonpObj.addParameter(csrfToken);
             return jsonpObj.toString();
         } else {
-            return csrfToken.toString();
+            return WebUtils.htmlEscape(String.valueOf(csrfToken));
         }
     }
 

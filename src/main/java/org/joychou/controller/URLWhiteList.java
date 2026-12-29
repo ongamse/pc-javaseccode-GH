@@ -2,6 +2,7 @@ package org.joychou.controller;
 
 
 import org.joychou.security.SecurityUtil;
+import org.joychou.util.WebUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.web.bind.annotation.*;
@@ -100,9 +101,12 @@ public class URLWhiteList {
 
         logger.info("url:  " + url);
 
-        if (!SecurityUtil.isHttp(url)) {
+        // Reject anything outside the project-wide safe-domain allowlist (http/https only, no backslash host tricks).
+        String safeUrl = SecurityUtil.checkURL(url);
+        if (safeUrl == null) {
             return;
         }
+        url = SecurityUtil.cleanCRLF(safeUrl);
 
         URL u = new URL(url);
         String host = u.getHost();
@@ -135,9 +139,9 @@ public class URLWhiteList {
 
         for (String whiteHost: whiteDomainlists){
             if (whiteHost.startsWith(".") && host.endsWith(whiteHost)) {
-                return url;
+                return WebUtils.htmlEscape(url);
             } else if (!whiteHost.startsWith(".") && host.equals(whiteHost)) {
-                return url;
+                return WebUtils.htmlEscape(url);
             }
         }
 
