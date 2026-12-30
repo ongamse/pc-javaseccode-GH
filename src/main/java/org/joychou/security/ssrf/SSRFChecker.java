@@ -1,6 +1,7 @@
 package org.joychou.security.ssrf;
 
 import java.net.HttpURLConnection;
+import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.URL;
@@ -117,6 +118,84 @@ public class SSRFChecker {
         }
 
         return isInternalIp(ip);
+    }
+
+
+    /**
+     * Check whether an outbound request to the url is allowed. Call it right before sending the request and
+     * disable automatic redirects in the client (or call it again for every redirect target).
+     * The url must be http:// or https:// and every IP the host resolves to must be a public address
+     * (not loopback, link-local such as the 169.254.169.254 metadata service, private, CGNAT, multicast,
+     * unspecified or in the configured blocked subnets).
+     *
+     * @param url url to be requested
+     * @return true if the destination is allowed, false otherwise
+     */
+    public static boolean isSafeOutboundUrl(String url) {
+        if (null == url) {
+            return false;
+        }
+        return isSafeHost(url2host(url));
+    }
+
+
+    /**
+     * Resolve the host and check that all resolved addresses are public addresses.
+     *
+     * @param host host name or ip
+     * @return true if the host resolves only to public addresses, false otherwise (including resolve failure)
+     */
+    public static boolean isSafeHost(String host) {
+        if (StringUtils.isEmpty(host)) {
+            return false;
+        }
+
+        String target = host;
+        // convert octal to decimal, same as host2ip
+        if (isOctalIP(target)) {
+            target = decimalIp;
+        }
+
+        try {
+            InetAddress[] addresses = InetAddress.getAllByName(target); // send dns request
+            if (addresses.length == 0) {
+                return false;
+            }
+            for (InetAddress address : addresses) {
+                if (isBlockedAddress(address)) {
+                    logger.error("[-] SSRF check failed. Blocked address: " + address.getHostAddress());
+                    return false;
+                }
+            }
+            return true;
+        } catch (Exception e) {
+            logger.error("isSafeHost exception " + e.getMessage());
+            return false;
+        }
+    }
+
+
+    private static boolean isBlockedAddress(InetAddress address) {
+        if (address.isAnyLocalAddress() || address.isLoopbackAddress() || address.isLinkLocalAddress()
+                || address.isSiteLocalAddress() || address.isMulticastAddress()) {
+            return true;
+        }
+
+        byte[] b = address.getAddress();
+        if (address instanceof Inet4Address) {
+            // 0.0.0.0/8
+            if (b[0] == 0) {
+                return true;
+            }
+            // 100.64.0.0/10 shared address space (some clouds expose metadata there)
+            if ((b[0] & 0xFF) == 100 && (b[1] & 0xC0) == 0x40) {
+                return true;
+            }
+            return isInternalIp(address.getHostAddress());
+        }
+
+        // fc00::/7 unique local address
+        return (b[0] & 0xFE) == 0xFC;
     }
 
 

@@ -12,12 +12,17 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URLDecoder;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 
 public class SecurityUtil {
 
     private static final Pattern FILTER_PATTERN = Pattern.compile("^[a-zA-Z0-9_/\\.-]+$");
+    private static final Set<String> CMD_ALLOWLIST = new HashSet<>(
+            Arrays.asList("whoami", "id", "date", "uname", "hostname", "pwd", "ls"));
     private static Logger logger = LoggerFactory.getLogger(SecurityUtil.class);
 
 
@@ -199,12 +204,60 @@ public class SecurityUtil {
     }
 
 
+    /**
+     * Remove CR, LF and every other ISO control character from a value that is
+     * about to be written to an HTTP response header, to prevent header injection
+     * / response splitting (CWE-113).
+     *
+     * @param value untrusted header value
+     * @return the value without control characters; null if the input is null
+     */
+    public static String sanitizeHeaderValue(String value) {
+        if (value == null) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            if (!Character.isISOControl(ch)) {
+                sb.append(ch);
+            }
+        }
+        return sb.toString();
+    }
+
+
     public static String cmdFilter(String input) {
         if (!FILTER_PATTERN.matcher(input).matches()) {
             return null;
         }
 
         return input;
+    }
+
+
+    /**
+     * Turn a user supplied command line into an argv array that can be passed to
+     * ProcessBuilder (no shell). Only allowlisted programs are accepted and every
+     * argument must pass {@link #cmdFilter(String)}.
+     *
+     * @param cmd user supplied command line, for example "ls -la /tmp"
+     * @return argv, or null if the program is not allowlisted or an argument is illegal
+     */
+    public static String[] cmdToArgv(String cmd) {
+        if (cmd == null) {
+            return null;
+        }
+        String[] argv = cmd.trim().split("\\s+");
+        if (!CMD_ALLOWLIST.contains(argv[0])) {
+            return null;
+        }
+        for (int i = 1; i < argv.length; i++) {
+            if (cmdFilter(argv[i]) == null) {
+                return null;
+            }
+        }
+        return argv;
     }
 
 

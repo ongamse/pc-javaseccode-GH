@@ -7,11 +7,17 @@ import org.joychou.security.SecurityUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
 import java.sql.*;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 
 /**
@@ -29,6 +35,9 @@ public class SQLI {
 
     // com.mysql.jdbc.Driver is deprecated. Change to com.mysql.cj.jdbc.Driver.
     private static final String driver = "com.mysql.cj.jdbc.Driver";
+
+    // Allowlist of sortable columns for ORDER BY.
+    private static final Set<String> ORDER_BY_COLUMNS = new HashSet<>(Arrays.asList("id", "username", "password"));
 
     @Value("${spring.datasource.url}")
     private String url;
@@ -61,10 +70,11 @@ public class SQLI {
                 System.out.println("Connect to database successfully.");
 
             // sqli vuln code
-            Statement statement = con.createStatement();
-            String sql = "select * from users where username = '" + username + "'";
+            String sql = "select * from users where username = ?";
+            PreparedStatement statement = con.prepareStatement(sql);
+            statement.setString(1, username);
             logger.info(sql);
-            ResultSet rs = statement.executeQuery(sql);
+            ResultSet rs = statement.executeQuery();
 
             while (rs.next()) {
                 String res_name = rs.getString("username");
@@ -146,8 +156,9 @@ public class SQLI {
             if (!con.isClosed())
                 System.out.println("Connecting to Database successfully.");
 
-            String sql = "select * from users where username = '" + username + "'";
+            String sql = "select * from users where username = ?";
             PreparedStatement st = con.prepareStatement(sql);
+            st.setString(1, username);
 
             logger.info(st.toString());
             ResultSet rs = st.executeQuery();
@@ -200,7 +211,20 @@ public class SQLI {
      */
     @GetMapping("/mybatis/orderby/vuln03")
     public List<User> mybatisVuln03(@RequestParam("sort") String sort) {
-        return userMapper.findByUserNameVuln03(sort);
+        return userMapper.findByUserNameVuln03(allowedOrderBy(sort));
+    }
+
+    /**
+     * ORDER BY cannot use bound parameters, so only allow known column names.
+     *
+     * @return the column name if allowlisted, otherwise null (no ordering applied)
+     */
+    private static String allowedOrderBy(String sort) {
+        if (sort == null) {
+            return null;
+        }
+        String column = sort.trim().toLowerCase();
+        return ORDER_BY_COLUMNS.contains(column) ? column : null;
     }
 
 
@@ -218,8 +242,28 @@ public class SQLI {
      * <a href="http://localhost:8080/sqli/mybatis/sec02?id=1">http://localhost:8080/sqli/mybatis/sec02?id=1</a>
      */
     @GetMapping("/mybatis/sec02")
-    public User mybatisSec02(@RequestParam("id") Integer id) {
-        return userMapper.findById(id);
+    public ResponseEntity<User> mybatisSec02(@RequestParam("id") Integer id, Authentication authentication) {
+        if (id == null || id < 1) {
+            return ResponseEntity.badRequest().build();
+        }
+        if (authentication == null || !authentication.isAuthenticated()) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+
+        User found = userMapper.findById(id);
+        if (found == null) {
+            // Same response for "missing" and "not yours" so ids cannot be enumerated.
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+
+        // Object-level authorization: only the record owner or an admin may read it.
+        boolean isAdmin = authentication.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
+        boolean isOwner = found.getUsername() != null && found.getUsername().equals(authentication.getName());
+        if (!isAdmin && !isOwner) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+        return ResponseEntity.ok(found);
     }
 
 
@@ -239,7 +283,7 @@ public class SQLI {
      */
     @GetMapping("/mybatis/orderby/sec04")
     public List<User> mybatisOrderBySec04(@RequestParam("sort") String sort) {
-        return userMapper.findByUserNameVuln03(SecurityUtil.sqlFilter(sort));
+        return userMapper.findByUserNameVuln03(allowedOrderBy(SecurityUtil.sqlFilter(sort)));
     }
 
 }
