@@ -7,6 +7,9 @@ import org.joychou.security.SecurityUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
@@ -239,8 +242,28 @@ public class SQLI {
      * <a href="http://localhost:8080/sqli/mybatis/sec02?id=1">http://localhost:8080/sqli/mybatis/sec02?id=1</a>
      */
     @GetMapping("/mybatis/sec02")
-    public User mybatisSec02(@RequestParam("id") Integer id) {
-        return userMapper.findById(id);
+    public ResponseEntity<User> mybatisSec02(@RequestParam("id") Integer id, Authentication authentication) {
+        if (id == null || id < 1) {
+            return ResponseEntity.badRequest().build();
+        }
+        if (authentication == null || !authentication.isAuthenticated()) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+
+        User found = userMapper.findById(id);
+        if (found == null) {
+            // Same response for "missing" and "not yours" so ids cannot be enumerated.
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+
+        // Object-level authorization: only the record owner or an admin may read it.
+        boolean isAdmin = authentication.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
+        boolean isOwner = found.getUsername() != null && found.getUsername().equals(authentication.getName());
+        if (!isAdmin && !isOwner) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+        return ResponseEntity.ok(found);
     }
 
 
