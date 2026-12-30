@@ -25,21 +25,17 @@ public class IPForge {
 
 
     /**
-     * proxy_set_header X-Real-IP $remote_addr;
-     * proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for
-     * if code used X-Forwarded-For to get ip, the code must be vulnerable.
+     * Client-controlled forwarding headers (X-Real-IP, X-Forwarded-For, ...) are
+     * spoofable and must not be trusted here. Use the connection's remote address;
+     * when behind a trusted proxy, configure the container (e.g. Tomcat RemoteIpValve /
+     * server.forward-headers-strategy) so getRemoteAddr() is resolved safely.
      */
     @RequestMapping("/proxy")
     @ResponseBody
     public static String proxy(HttpServletRequest request) {
-        String ip = request.getHeader("X-Real-IP");
-        if (StringUtils.isNotBlank(ip)) {
-            return HtmlUtils.htmlEscape(ip, "UTF-8");
-        } else {
-            String remoteAddr = request.getRemoteAddr();
-            if (StringUtils.isNotBlank(remoteAddr)) {
-                return HtmlUtils.htmlEscape(remoteAddr, "UTF-8");
-            }
+        String remoteAddr = request.getRemoteAddr();
+        if (StringUtils.isNotBlank(remoteAddr)) {
+            return HtmlUtils.htmlEscape(remoteAddr, "UTF-8");
         }
         return "";
     }
