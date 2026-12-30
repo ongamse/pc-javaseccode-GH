@@ -12,12 +12,17 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URLDecoder;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 
 public class SecurityUtil {
 
     private static final Pattern FILTER_PATTERN = Pattern.compile("^[a-zA-Z0-9_/\\.-]+$");
+    private static final Set<String> CMD_ALLOWLIST = new HashSet<>(
+            Arrays.asList("whoami", "id", "date", "uname", "hostname", "pwd", "ls"));
     private static Logger logger = LoggerFactory.getLogger(SecurityUtil.class);
 
 
@@ -205,6 +210,31 @@ public class SecurityUtil {
         }
 
         return input;
+    }
+
+
+    /**
+     * Turn a user supplied command line into an argv array that can be passed to
+     * ProcessBuilder (no shell). Only allowlisted programs are accepted and every
+     * argument must pass {@link #cmdFilter(String)}.
+     *
+     * @param cmd user supplied command line, for example "ls -la /tmp"
+     * @return argv, or null if the program is not allowlisted or an argument is illegal
+     */
+    public static String[] cmdToArgv(String cmd) {
+        if (cmd == null) {
+            return null;
+        }
+        String[] argv = cmd.trim().split("\\s+");
+        if (!CMD_ALLOWLIST.contains(argv[0])) {
+            return null;
+        }
+        for (int i = 1; i < argv.length; i++) {
+            if (cmdFilter(argv[i]) == null) {
+                return null;
+            }
+        }
+        return argv;
     }
 
 
