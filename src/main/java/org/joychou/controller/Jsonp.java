@@ -131,7 +131,7 @@ public class Jsonp {
 
         String callback = request.getParameter("fastjsonpCallback");
         if (StringUtils.isNotBlank(callback)) {
-            JSONPObject jsonpObj = new JSONPObject(callback);
+            JSONPObject jsonpObj = new JSONPObject(WebUtils.escapeHtml(callback));
             jsonpObj.addParameter(csrfToken);
             return jsonpObj.toString();
         } else {

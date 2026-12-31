@@ -7,10 +7,16 @@ import org.joychou.security.SecurityUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.bind.annotation.*;
 
 import javax.annotation.Resource;
+import javax.servlet.http.HttpServletRequest;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.Principal;
 import java.sql.*;
+import java.util.ArrayList;
 import java.util.List;
 
 
@@ -42,6 +48,47 @@ public class SQLI {
     @Resource
     private UserMapper userMapper;
 
+    /**
+     * True when the authenticated principal owns the record (same username) or has the ADMIN role.
+     */
+    private static boolean isOwnerOrAdmin(String ownerUsername, HttpServletRequest request) {
+        Principal principal = request.getUserPrincipal();
+        if (principal == null || ownerUsername == null) {
+            return false;
+        }
+        if (request.isUserInRole("ADMIN")) {
+            return true;
+        }
+        return MessageDigest.isEqual(
+                principal.getName().getBytes(StandardCharsets.UTF_8),
+                ownerUsername.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /**
+     * Return the user only if the caller is allowed to read it; null (not found) passes through.
+     */
+    private static User requireOwner(User found, HttpServletRequest request) {
+        if (found != null && !isOwnerOrAdmin(found.getUsername(), request)) {
+            throw new AccessDeniedException("Access denied");
+        }
+        return found;
+    }
+
+    /**
+     * Drop rows the caller is not allowed to read.
+     */
+    private static List<User> filterOwned(List<User> found, HttpServletRequest request) {
+        List<User> allowed = new ArrayList<>();
+        if (found != null) {
+            for (User u : found) {
+                if (isOwnerOrAdmin(u.getUsername(), request)) {
+                    allowed.add(u);
+                }
+            }
+        }
+        return allowed;
+    }
+
 
     /**
      * <p>Sql injection jbdc vuln code.</p><br>
@@ -61,10 +108,11 @@ public class SQLI {
                 System.out.println("Connect to database successfully.");
 
             // sqli vuln code
-            Statement statement = con.createStatement();
-            String sql = "select * from users where username = '" + username + "'";
-            logger.info(sql);
-            ResultSet rs = statement.executeQuery(sql);
+            String sql = "select * from users where username = ?";
+            PreparedStatement statement = con.prepareStatement(sql);
+            statement.setString(1, username);
+            logger.info(statement.toString());
+            ResultSet rs = statement.executeQuery();
 
             while (rs.next()) {
                 String res_name = rs.getString("username");
@@ -92,7 +140,12 @@ public class SQLI {
      * <a href="http://localhost:8080/sqli/jdbc/sec?username=joychou">http://localhost:8080/sqli/jdbc/sec?username=joychou</a>
      */
     @RequestMapping("/jdbc/sec")
-    public String jdbc_sqli_sec(@RequestParam("username") String username) {
+    public String jdbc_sqli_sec(@RequestParam("username") String username, HttpServletRequest request) {
+
+        // Only the authenticated user (or an admin) may look up this user's record.
+        if (!isOwnerOrAdmin(username, request)) {
+            throw new AccessDeniedException("Access denied");
+        }
 
         StringBuilder result = new StringBuilder();
         try {
@@ -146,8 +199,9 @@ public class SQLI {
             if (!con.isClosed())
                 System.out.println("Connecting to Database successfully.");
 
-            String sql = "select * from users where username = '" + username + "'";
+            String sql = "select * from users where username = ?";
             PreparedStatement st = con.prepareStatement(sql);
+            st.setString(1, username);
 
             logger.info(st.toString());
             ResultSet rs = st.executeQuery();
@@ -179,8 +233,8 @@ public class SQLI {
      * <p>select * from users where username = 'joychou' or '1'='1' </p>
      */
     @GetMapping("/mybatis/vuln01")
-    public List<User> mybatisVuln01(@RequestParam("username") String username) {
-        return userMapper.findByUserNameVuln01(username);
+    public List<User> mybatisVuln01(@RequestParam("username") String username, HttpServletRequest request) {
+        return filterOwned(userMapper.findByUserNameVuln01(username), request);
     }
 
     /**
@@ -189,8 +243,8 @@ public class SQLI {
      * <p>select * from users where username like '%joychou' or '1'='1%' </p>
      */
     @GetMapping("/mybatis/vuln02")
-    public List<User> mybatisVuln02(@RequestParam("username") String username) {
-        return userMapper.findByUserNameVuln02(username);
+    public List<User> mybatisVuln02(@RequestParam("username") String username, HttpServletRequest request) {
+        return filterOwned(userMapper.findByUserNameVuln02(username), request);
     }
 
     /**
@@ -209,8 +263,8 @@ public class SQLI {
      * <a href="http://localhost:8080/sqli/mybatis/sec01?username=joychou">http://localhost:8080/sqli/mybatis/sec01?username=joychou</a>
      */
     @GetMapping("/mybatis/sec01")
-    public User mybatisSec01(@RequestParam("username") String username) {
-        return userMapper.findByUserName(username);
+    public User mybatisSec01(@RequestParam("username") String username, HttpServletRequest request) {
+        return requireOwner(userMapper.findByUserName(username), request);
     }
 
     /**
@@ -218,8 +272,8 @@ public class SQLI {
      * <a href="http://localhost:8080/sqli/mybatis/sec02?id=1">http://localhost:8080/sqli/mybatis/sec02?id=1</a>
      */
     @GetMapping("/mybatis/sec02")
-    public User mybatisSec02(@RequestParam("id") Integer id) {
-        return userMapper.findById(id);
+    public User mybatisSec02(@RequestParam("id") Integer id, HttpServletRequest request) {
+        return requireOwner(userMapper.findById(id), request);
     }
 
 

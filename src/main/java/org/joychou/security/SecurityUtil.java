@@ -18,6 +18,8 @@ import java.util.regex.Pattern;
 public class SecurityUtil {
 
     private static final Pattern FILTER_PATTERN = Pattern.compile("^[a-zA-Z0-9_/\\.-]+$");
+    private static final java.util.Set<String> ALLOWED_COMMANDS = new java.util.HashSet<String>(
+            java.util.Arrays.asList("whoami", "id", "date", "hostname", "uname", "pwd", "uptime"));
     private static Logger logger = LoggerFactory.getLogger(SecurityUtil.class);
 
 
@@ -39,9 +41,14 @@ public class SecurityUtil {
      * @return host
      */
     public static String gethost(String url) {
+        // Only http/https urls are parsed; anything else has no usable host.
+        if (url == null || !isHttp(url)) {
+            return "";
+        }
         try {
             URI uri = new URI(url);
-            return uri.getHost().toLowerCase();
+            String host = uri.getHost();
+            return host == null ? "" : host.toLowerCase();
         } catch (URISyntaxException e) {
             return "";
         }
@@ -205,6 +212,25 @@ public class SecurityUtil {
         }
 
         return input;
+    }
+
+
+    /**
+     * Resolve an untrusted command string to an argv array without involving a shell.
+     * Only allowlisted, argument-less commands are accepted.
+     *
+     * @param cmd user supplied command
+     * @return argv array for ProcessBuilder / Runtime.exec(String[]); null if the command is not allowed
+     */
+    public static String[] safeCommand(String cmd) {
+        if (cmd == null) {
+            return null;
+        }
+        String trimmed = cmd.trim();
+        if (!ALLOWED_COMMANDS.contains(trimmed)) {
+            return null;
+        }
+        return new String[]{trimmed};
     }
 
 

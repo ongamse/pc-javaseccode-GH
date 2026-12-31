@@ -3,6 +3,7 @@ package org.joychou.controller;
 import org.apache.tomcat.websocket.server.WsServerContainer;
 import org.joychou.config.WebSocketsProxyEndpoint;
 import org.joychou.config.WebSocketsCmdEndpoint;
+import org.joychou.util.WebUtils;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -30,6 +31,7 @@ public class WebSockets {
     @RequestMapping("/websocket/cmd")
     public String cmdInject(HttpServletRequest req) {
         String path = req.getParameter("path");
+        String safePath = WebUtils.escapeHtml(path);
         if (path == null) {
             return "path is null";
         }
@@ -40,19 +42,20 @@ public class WebSockets {
             if (wsc.findMapping(path) == null) {
                 wsc.addEndpoint(sec);
                 System.out.println("[+] Websocket: " + path + " inject success!!!");
-                return "[+] Websocket: " + path + " inject success!!!";
+                return "[+] Websocket: " + safePath + " inject success!!!";
             } else {
                 System.out.println("[-] Websocket: " + path + " has been injected!");
-                return "[-] Websocket: " + path + " has been injected!";
+                return "[-] Websocket: " + safePath + " has been injected!";
             }
         } catch (Exception e) {
-            return e.toString();
+            return WebUtils.escapeHtml(e.toString());
         }
     }
 
     @RequestMapping("/websocket/proxy")
     public String proxyInject(HttpServletRequest req) {
         String path = req.getParameter("path");
+        String safePath = WebUtils.escapeHtml(path);
         if (path == null) {
             return "path is null";
         }
@@ -63,13 +66,13 @@ public class WebSockets {
             if (wsc.findMapping(path) == null) {
                 wsc.addEndpoint(sec);
                 System.out.println("[+] Websocket: " + path + " inject success!!!");
-                return "[+] Websocket: " + path + " inject success!!!";
+                return "[+] Websocket: " + safePath + " inject success!!!";
             } else {
                 System.out.println("[-] Websocket: " + path + " has been injected!");
-                return "[-] Websocket: " + path + " has been injected!";
+                return "[-] Websocket: " + safePath + " has been injected!";
             }
         } catch (Exception e) {
-            return e.toString();
+            return WebUtils.escapeHtml(e.toString());
         }
     }
 
