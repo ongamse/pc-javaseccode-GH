@@ -14,13 +14,20 @@
     <!--</select>-->
 
     <select id="findByUserNameVuln02" parameterType="String" resultMap="User">
-        select * from users where username like '%${_parameter}%'
+        select * from users where username like concat('%', #{_parameter}, '%')
     </select>
 
+    <!-- ORDER BY cannot be bound as a parameter: only allowlisted column names are emitted as static SQL. -->
     <select id="findByUserNameVuln03" parameterType="String" resultMap="User">
         select * from users
-        <if test="order != null">
-            order by ${order} asc
+        <if test="order == 'id'">
+            order by id asc
+        </if>
+        <if test="order == 'username'">
+            order by username asc
+        </if>
+        <if test="order == 'password'">
+            order by password asc
         </if>
     </select>
 
