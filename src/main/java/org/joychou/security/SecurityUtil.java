@@ -41,9 +41,14 @@ public class SecurityUtil {
      * @return host
      */
     public static String gethost(String url) {
+        // Only http/https urls are parsed; anything else has no usable host.
+        if (url == null || !isHttp(url)) {
+            return "";
+        }
         try {
             URI uri = new URI(url);
-            return uri.getHost().toLowerCase();
+            String host = uri.getHost();
+            return host == null ? "" : host.toLowerCase();
         } catch (URISyntaxException e) {
             return "";
         }

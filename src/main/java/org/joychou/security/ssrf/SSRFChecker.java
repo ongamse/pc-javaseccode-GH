@@ -65,8 +65,8 @@ public class SSRFChecker {
         String finalUrl = url;
         try {
             do {
-                // 判断当前请求的URL是否是内网ip
-                if (isInternalIpByUrl(finalUrl)) {
+                // 判断当前请求的URL是否是内网ip (all resolved addresses are checked before connecting)
+                if (!isSafeHttpUrl(finalUrl)) {
                     logger.error("[-] SSRF check failed. Dangerous url: " + finalUrl);
                     return false;  // 内网ip直接return，非内网ip继续判断是否有重定向
                 }
@@ -96,6 +96,84 @@ public class SSRFChecker {
             return true;  // 如果异常了，认为是安全的，防止是超时导致的异常而验证不成功。
         }
         return true; // 默认返回true
+    }
+
+
+    /**
+     * Strict outbound URL check: only http/https, a parsable host, and every address the host
+     * resolves to must be a public address (no loopback, link-local/metadata, private, CGNAT,
+     * multicast or configured blocked subnets). Fails closed. Callers must also disable
+     * redirect following (or re-check each hop) when they send the request.
+     *
+     * @param url url to check
+     * @return true if the url is safe to request, false otherwise
+     */
+    public static boolean isSafeHttpUrl(String url) {
+        try {
+            if (null == url || !SecurityUtil.isHttp(url)) {
+                return false;
+            }
+            if (isInternalIpByUrl(url)) {
+                return false;
+            }
+            String host = url2host(url);
+            // URI and URL must agree on the host, otherwise parser differentials could hide the real target.
+            if (!host.equalsIgnoreCase(new URL(url).getHost())) {
+                return false;
+            }
+            return isSafeHost(host);
+        } catch (Exception e) {
+            logger.error("isSafeHttpUrl exception " + e.getMessage());
+            return false;
+        }
+    }
+
+
+    /**
+     * Resolve host and verify that all resolved addresses are public addresses.
+     *
+     * @param host host name or ip literal
+     * @return true if all resolved addresses are public, false otherwise (or on resolve error)
+     */
+    public static boolean isSafeHost(String host) {
+        if (StringUtils.isEmpty(host)) {
+            return false;
+        }
+        try {
+            InetAddress[] addresses = InetAddress.getAllByName(host);
+            if (addresses.length == 0) {
+                return false;
+            }
+            for (InetAddress address : addresses) {
+                if (isBlockedAddress(address)) {
+                    logger.error("[-] SSRF check failed. Blocked address: " + address.getHostAddress());
+                    return false;
+                }
+            }
+            return true;
+        } catch (Exception e) {
+            logger.error("isSafeHost exception " + e.getMessage());
+            return false;
+        }
+    }
+
+
+    private static boolean isBlockedAddress(InetAddress address) {
+        if (address.isAnyLocalAddress() || address.isLoopbackAddress() || address.isLinkLocalAddress()
+                || address.isSiteLocalAddress() || address.isMulticastAddress()) {
+            return true;
+        }
+        byte[] b = address.getAddress();
+        if (b.length == 16 && (b[0] & 0xfe) == 0xfc) {
+            return true; // IPv6 unique local fc00::/7
+        }
+        if (b.length == 4) {
+            if (b[0] == 0 || ((b[0] & 0xff) == 100 && (b[1] & 0xc0) == 0x40)) {
+                return true; // 0.0.0.0/8 and 100.64.0.0/10 (CGNAT, some cloud metadata)
+            }
+            return isInternalIp(address.getHostAddress());
+        }
+        return false;
     }
 
 
@@ -289,12 +367,13 @@ public class SSRFChecker {
      */
     private static String url2host(String url) {
         try {
+            if (null == url || !SecurityUtil.isHttp(url)) {
+                return "";
+            }
             // use URI instead of URL
             URI u = new URI(url);
-            if (SecurityUtil.isHttp(url)) {
-                return u.getHost();
-            }
-            return "";
+            String host = u.getHost();
+            return host == null ? "" : host;
         } catch (Exception e) {
             return "";
         }
