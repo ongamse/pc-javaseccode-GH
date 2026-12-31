@@ -27,8 +27,23 @@ public class WebUtils {
     }
 
 
+    /**
+     * HTML-encode untrusted data that is written into a response which a browser may render as HTML.
+     * Null-safe: null stays null.
+     */
+    public static String escapeHtml(String input) {
+        return input == null ? null : HtmlUtils.htmlEscape(input);
+    }
+
+
     public static String json2Jsonp(String callback, String jsonStr) {
-        return HtmlUtils.htmlEscape(callback) + "(" + jsonStr + ")";
+        // Escape characters that are dangerous if the response is sniffed as HTML. \\uXXXX escapes
+        // are only valid inside JSON strings, which is the only place these characters can occur.
+        String safeJson = jsonStr == null ? null : jsonStr
+                .replace("<", "\\u003c")
+                .replace(">", "\\u003e")
+                .replace("&", "\\u0026");
+        return HtmlUtils.htmlEscape(callback) + "(" + safeJson + ")";
     }
 
 
