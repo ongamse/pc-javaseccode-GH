@@ -2,6 +2,9 @@ package org.joychou.controller;
 
 import com.thoughtworks.xstream.XStream;
 import com.thoughtworks.xstream.io.xml.DomDriver;
+import com.thoughtworks.xstream.security.NoTypePermission;
+import com.thoughtworks.xstream.security.NullPermission;
+import com.thoughtworks.xstream.security.PrimitiveTypePermission;
 import com.thoughtworks.xstream.io.xml.DomReader;
 import org.w3c.dom.Document;
 import org.xml.sax.InputSource;
@@ -36,6 +39,11 @@ public class XStreamRce {
         Document document = dbf.newDocumentBuilder().parse(new InputSource(new StringReader(xml)));
 
         XStream xstream = new XStream(new DomDriver());
+        // Allowlist only: deny everything except the expected types.
+        xstream.addPermission(NoTypePermission.NONE);
+        xstream.addPermission(NullPermission.NULL);
+        xstream.addPermission(PrimitiveTypePermission.PRIMITIVES);
+        xstream.allowTypes(new Class[]{User.class, String.class});
         xstream.unmarshal(new DomReader(document));
         return "xstream";
     }
